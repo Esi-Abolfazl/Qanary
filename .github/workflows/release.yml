@@ -36,7 +36,7 @@ jobs:
 
       # Pull the section for this tag out of CHANGELOG.md. The lines under the
       # matching `## [x.y.z]` heading (until the next `## [` version heading) become
-      # the release body, which tauri-action writes into latest.json `notes` → the
+      # the release body, which the publish job writes into latest.json `notes` → the
       # in-app changelog. Sub-headings like `## What's new` / `## Fix` are kept.
       - name: Extract changelog notes
         id: notes
@@ -129,6 +129,9 @@ jobs:
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.args }}
+          # The build jobs run in parallel; each one rewriting latest.json races and drops platforms.
+          # They upload signatures only, and the publish job writes latest.json once.
+          uploadUpdaterJson: false
 
   publish:
     needs: [create-release, build]
@@ -136,7 +139,7 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Rename assets, patch latest.json, publish release
+      - name: Rename assets, write latest.json, publish release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -163,37 +166,43 @@ jobs:
           rename_asset '_x64-setup\.exe$'   "Qanary_${TAG}_Windows_x64.exe"
           rename_asset '_amd64\.deb$'       "Qanary_${TAG}_Linux_x64.deb"
 
-          # remove stale .sig files (signatures are embedded in latest.json)
-          for SIG in $(echo "$ASSETS" | grep -E '\.(sig)$'); do
+          # latest.json from the four signatures; a missing one fails the release instead of shipping a partial file.
+          sig() {
+            local f
+            f=$(echo "$ASSETS" | grep -E "$1" | head -1)
+            if [ -z "$f" ]; then echo "no signature matching $1" >&2; return 1; fi
+            gh release download "$TAG" --repo "$REPO" --pattern "$f" --output sig.tmp --clobber
+            cat sig.tmp
+          }
+          SIG_ARM=$(sig '_aarch64\.app\.tar\.gz\.sig$')
+          SIG_X64=$(sig '_x64\.app\.tar\.gz\.sig$')
+          SIG_WIN=$(sig '_x64-setup\.exe\.sig$')
+          SIG_DEB=$(sig '_amd64\.deb\.sig$')
+          ARM_URL="$BASE/$(echo "$ASSETS" | grep -E '_aarch64\.app\.tar\.gz$' | head -1)"
+          X64_URL="$BASE/$(echo "$ASSETS" | grep -E '_x64\.app\.tar\.gz$' | head -1)"
+          NOTES=$(gh release view "$TAG" --repo "$REPO" --json body --jq .body)
+          jq -n --arg v "$VER" --arg notes "$NOTES" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg arm "$SIG_ARM" --arg armu "$ARM_URL" --arg x64 "$SIG_X64" --arg x64u "$X64_URL" \
+            --arg win "$SIG_WIN" --arg winu "$BASE/Qanary_${TAG}_Windows_x64.exe" \
+            --arg deb "$SIG_DEB" --arg debu "$BASE/Qanary_${TAG}_Linux_x64.deb" '
+            {version: $v, notes: $notes, pub_date: $date, platforms: {
+              "darwin-aarch64": {signature: $arm, url: $armu},
+              "darwin-aarch64-app": {signature: $arm, url: $armu},
+              "darwin-x86_64": {signature: $x64, url: $x64u},
+              "darwin-x86_64-app": {signature: $x64, url: $x64u},
+              "windows-x86_64": {signature: $win, url: $winu},
+              "windows-x86_64-nsis": {signature: $win, url: $winu},
+              "linux-x86_64": {signature: $deb, url: $debu},
+              "linux-x86_64-deb": {signature: $deb, url: $debu}
+            }}' > latest.json
+
+          # the asset MUST be named latest.json: the updater endpoint fetches /latest/download/latest.json.
+          gh release upload "$TAG" latest.json --clobber --repo "$REPO"
+
+          # signatures now live in latest.json
+          for SIG in $(echo "$ASSETS" | grep -E '\.sig$'); do
             gh release delete-asset "$TAG" "$SIG" --yes --repo "$REPO" 2>/dev/null || true
           done
-
-          # patch latest.json URLs to match friendly names
-          gh release download "$TAG" --repo "$REPO" --pattern "latest.json" --output latest.json
-
-          # macOS updater uses .app.tar.gz (not DMG) — those files keep original names, URLs stay correct
-          # patch Linux and Windows (both the generic key and the bundle-type-specific key Tauri v2 generates)
-          jq --arg base "$BASE" --arg tag "$TAG" '
-            if .platforms["linux-x86_64"] then
-              .platforms["linux-x86_64"].url = "\($base)/Qanary_\($tag)_Linux_x64.deb"
-            else . end |
-            if .platforms["linux-x86_64-deb"] then
-              .platforms["linux-x86_64-deb"].url = "\($base)/Qanary_\($tag)_Linux_x64.deb"
-            else . end |
-            if .platforms["windows-x86_64"] then
-              .platforms["windows-x86_64"].url = "\($base)/Qanary_\($tag)_Windows_x64.exe"
-            else . end |
-            if .platforms["windows-x86_64-nsis"] then
-              .platforms["windows-x86_64-nsis"].url = "\($base)/Qanary_\($tag)_Windows_x64.exe"
-            else . end
-          ' latest.json > latest_patched.json
-
-          # the asset MUST be named latest.json — the updater endpoint fetches
-          # /latest/download/latest.json. `file#label` only sets a cosmetic label,
-          # not the filename, so upload a file actually named latest.json.
-          mv latest_patched.json latest.json
-          gh release delete-asset "$TAG" "latest.json" --yes --repo "$REPO"
-          gh release upload "$TAG" "latest.json" --repo "$REPO"
 
           # go live
           gh release edit "$TAG" --draft=false --repo "$REPO"
