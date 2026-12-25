@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { endpointsToText, parseEndpoints, parseServiceLines } from "../utils/parseServices";
 import type { Service, ServiceDraft } from "../types";
+import { Dialog } from "./Dialog";
 
 /** The service's block-check override: null follows the Settings switch. */
 type BlockChoice = boolean | null;
@@ -57,7 +58,8 @@ export function ServiceModal({
     const { invalid } = parsed;
     const drafts = parsed.drafts.map((d) => ({ ...d, check_block: checkBlock }));
     if (invalid.length > 0) {
-      setError(`Can't read: ${invalid.join(" · ")}`);
+      const hint = mode === "add" ? '. Write "Name: host.com", with a space after the colon.' : "";
+      setError(`Can't read: ${invalid.join(" · ")}${hint}`);
       return;
     }
     if (drafts.length === 0) {
@@ -81,109 +83,106 @@ export function ServiceModal({
   const clearError = () => setError("");
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3 className="modal-title">{title}</h3>
-        <form onSubmit={handleSubmit} className="modal-form">
-          {mode === "add" ? (
+    <Dialog title={title} busy={busy} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="modal-form">
+        {mode === "add" ? (
+          <div className="modal-row">
+            <textarea
+              className="modal-textarea"
+              placeholder={"Label: host1.com, host2.com:8080, host3.com\nOther service: api.example.com"}
+              value={text}
+              onChange={(e) => { setText(e.target.value); clearError(); }}
+              rows={5}
+              disabled={busy}
+              aria-label="Services"
+              data-autofocus
+            />
+          </div>
+        ) : (
+          <>
             <div className="modal-row">
-              <textarea
-                className="modal-textarea"
-                placeholder={"Label: host1.com, host2.com:8080, host3.com\nOther service: api.example.com"}
-                value={text}
-                onChange={(e) => { setText(e.target.value); clearError(); }}
-                rows={5}
+              <input
+                className="modal-name-input"
+                placeholder="Label (optional)"
+                value={label}
+                onChange={(e) => { setLabel(e.target.value); clearError(); }}
                 disabled={busy}
-                aria-label="Services"
-                autoFocus
+                aria-label="Label"
               />
             </div>
-          ) : (
-            <>
-              <div className="modal-row">
-                <input
-                  className="modal-name-input"
-                  placeholder="Label (optional)"
-                  value={label}
-                  onChange={(e) => { setLabel(e.target.value); clearError(); }}
-                  disabled={busy}
-                  aria-label="Label"
-                />
-              </div>
-              <div className="modal-row">
-                <input
-                  className="modal-name-input"
-                  placeholder="host1.com, host2.com:8080"
-                  value={hosts}
-                  onChange={(e) => { setHosts(e.target.value); clearError(); }}
-                  disabled={busy}
-                  aria-label="Endpoints"
-                  autoFocus
-                />
-              </div>
-            </>
-          )}
-          <div className="modal-block-row">
-            <span className="modal-block-label">
-              <span id={blockId}>
-                Check Cloudflare block <em>(experimental)</em>
-              </span>
-              <button
-                type="button"
-                className="modal-help"
-                aria-expanded={helpOpen}
-                aria-label="What does this do?"
-                title="What does this do?"
-                onClick={() => setHelpOpen((o) => !o)}
-              >
-                ?
-              </button>
-            </span>
-            <div className="seg seg-block" role="radiogroup" aria-labelledby={blockId}>
-              {([
-                [null, `Default (${globalCheckBlock ? "on" : "off"})`],
-                [true, "On"],
-                [false, "Off"],
-              ] as const).map(([value, text]) => (
-                <button
-                  key={String(value)}
-                  type="button"
-                  role="radio"
-                  aria-checked={checkBlock === value}
-                  className="seg-opt"
-                  onClick={() => setCheckBlock(value)}
-                  disabled={busy}
-                >
-                  {text}
-                </button>
-              ))}
+            <div className="modal-row">
+              <input
+                className="modal-name-input"
+                placeholder="host1.com, host2.com:8080"
+                value={hosts}
+                onChange={(e) => { setHosts(e.target.value); clearError(); }}
+                disabled={busy}
+                aria-label="Endpoints"
+                data-autofocus
+              />
             </div>
+          </>
+        )}
+        <div className="modal-block-row">
+          <span className="modal-block-label">
+            <span id={blockId}>
+              Check Cloudflare block <em>(experimental)</em>
+            </span>
+            <button
+              type="button"
+              className="modal-help"
+              aria-expanded={helpOpen}
+              aria-label="What does this do?"
+              title="What does this do?"
+              onClick={() => setHelpOpen((o) => !o)}
+            >
+              ?
+            </button>
+          </span>
+          <div className="seg seg-block" role="radiogroup" aria-labelledby={blockId}>
+            {([
+              [null, `Default (${globalCheckBlock ? "on" : "off"})`],
+              [true, "On"],
+              [false, "Off"],
+            ] as const).map(([value, text]) => (
+              <button
+                key={String(value)}
+                type="button"
+                role="radio"
+                aria-checked={checkBlock === value}
+                className="seg-opt"
+                onClick={() => setCheckBlock(value)}
+                disabled={busy}
+              >
+                {text}
+              </button>
+            ))}
           </div>
-          {helpOpen && (
-            <p className="modal-hint modal-block-help" role="note">
-              Some sites behind Cloudflare or Akamai refuse your IP (a VPN's, often) and show a "you have been
-              blocked" page. Normally Qanary still counts that as Up. With this on, when the site answers 403,
-              Qanary reads that page once and marks the site Blocked if it is a block page. It reads again only
-              after your IP or network changes, so it adds almost no traffic. Default follows Settings › Block
-              check; On or Off sets it for this service only.
-            </p>
-          )}
-          {error && <p className="modal-error">{error}</p>}
-          <p className="modal-hint">
-            {mode === "add"
-              ? "One line per service. Commas separate endpoints. Label is optional."
-              : "Commas separate endpoints. Add :port for anything other than 443."}
+        </div>
+        {helpOpen && (
+          <p className="modal-hint modal-block-help" role="note">
+            Some sites behind Cloudflare or Akamai refuse your IP (a VPN's, often) and show a "you have been
+            blocked" page. Normally Qanary still counts that as Up. With this on, when the site answers 403,
+            Qanary reads that page once and marks the site Blocked if it is a block page. It reads again only
+            after your IP or network changes, so it adds almost no traffic. Default follows Settings › Block
+            check; On or Off sets it for this service only.
           </p>
-          <div className="modal-actions">
-            <button type="button" className="modal-cancel" onClick={onClose} disabled={busy}>
-              Cancel
-            </button>
-            <button type="submit" className="modal-save" disabled={busy}>
-              {submitLabel}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        )}
+        {error && <p className="modal-error" role="alert">{error}</p>}
+        <p className="modal-hint">
+          {mode === "add"
+            ? "One line per service. Commas separate endpoints. Label is optional."
+            : "Commas separate endpoints. Add :port for anything other than 443."}
+        </p>
+        <div className="modal-actions">
+          <button type="button" className="modal-cancel" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" className="modal-save" disabled={busy}>
+            {submitLabel}
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }

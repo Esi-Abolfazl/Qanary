@@ -83,6 +83,8 @@ export type SettingsPatch = Partial<
     | "up_sound"
     | "blocked_notify"
     | "blocked_sound"
+    | "country_notify"
+    | "country_sound"
     | "notify_volume"
     | "hide_dock"
     | "status_icon"
@@ -90,11 +92,16 @@ export type SettingsPatch = Partial<
     | "tray_shape"
     | "auto_update"
     | "check_blocks"
+    | "use_system_proxy"
+    | "site_icons"
   >
 >;
 
 export const updateSettings = (patch: SettingsPatch) =>
   invoke<Config>("update_settings", { patch });
+
+/** Quit and start again (after an update). Never resolves on success; rejects with a message. */
+export const restartApp = () => invoke<void>("restart_app");
 
 /** A single version's release notes. */
 export interface ChangelogEntry {

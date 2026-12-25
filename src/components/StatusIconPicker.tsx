@@ -75,6 +75,7 @@ export function StatusIconPicker({
       if (e.key !== "Escape") return;
       // The menu is a popup inside the Settings dialog: Escape closes it, not the dialog.
       e.stopPropagation();
+      e.preventDefault();
       if (menuOpen) triggerRef.current?.focus();
       setHelpOpen(false);
       setMenuOpen(false);

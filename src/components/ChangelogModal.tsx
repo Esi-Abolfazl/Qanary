@@ -1,6 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import type { ChangelogEntry } from "../api";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 
 /**
@@ -142,25 +143,22 @@ export function ChangelogModal({
   // Single-open accordion: newest entry open by default; opening one closes the rest.
   const [openVersion, setOpenVersion] = useState<string | null>(entries[0]?.version ?? null);
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal modal-changelog" onClick={(e) => e.stopPropagation()}>
-        <h3 className="modal-title">What's new</h3>
-        <div className="changelog-body">
-          {entries.map((entry) => (
-            <VersionCard
-              key={entry.version}
-              entry={entry}
-              open={openVersion === entry.version}
-              onToggle={() => setOpenVersion((v) => (v === entry.version ? null : entry.version))}
-            />
-          ))}
-        </div>
-        <div className="modal-actions">
-          <button className="modal-save" onClick={onClose}>
-            Got it
-          </button>
-        </div>
+    <Dialog className="modal-changelog" title="What's new" onClose={onClose}>
+      <div className="changelog-body">
+        {entries.map((entry) => (
+          <VersionCard
+            key={entry.version}
+            entry={entry}
+            open={openVersion === entry.version}
+            onToggle={() => setOpenVersion((v) => (v === entry.version ? null : entry.version))}
+          />
+        ))}
       </div>
-    </div>
+      <div className="modal-actions">
+        <button className="modal-save" onClick={onClose}>
+          Got it
+        </button>
+      </div>
+    </Dialog>
   );
 }

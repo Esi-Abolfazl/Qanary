@@ -9,11 +9,19 @@ export type Severity = "green" | "yellow" | "red";
 export interface EndpointStatus {
   id: string;
   host: string;
+  port: number;
   state: ServiceState;
   latency_ms: number | null;
+  /** Why it fails, when the probe could tell. */
+  reason: FailReason | null;
+  /** When it was measured, ms since epoch. null = never. */
+  checked_at: number | null;
   /** Why it reads "blocked" though the server answered: a CDN's block page (ADR-0051). */
   cause?: BlockCause;
 }
+
+/** The step that failed: name lookup, TCP connect (3), HTTPS, or the system proxy. */
+export type FailReason = "dns" | "refused" | "timeout" | "unreachable" | "tls" | "proxy";
 
 /** A server that answered but refused us on purpose (usually the user's VPN/proxy IP). */
 export type BlockCause = "cloudflare" | "akamai";
@@ -41,6 +49,8 @@ export interface WanInfo {
   country_code: string;
   country_name: string;
   flag_emoji: string;
+  /** ms since epoch. */
+  checked_at: number;
 }
 
 export interface Snapshot {
@@ -55,6 +65,8 @@ export interface Snapshot {
    * before any probe runs), so it is displayed but never diffed for Transitions (ADR-0029).
    */
   settled: boolean;
+  /** A system proxy is on and the checks go through it. */
+  via_proxy: boolean;
 }
 
 /**
@@ -119,14 +131,21 @@ export interface Config {
   blocked_notify: boolean;
   /** Sound on a fully-blocked alert (reuses the down sound asset). */
   blocked_sound: boolean;
+  /** Notify when the exit country changes (a VPN dropped or connected). */
+  country_notify: boolean;
+  country_sound: boolean;
   /**
    * One level for every alert sound, percent 0..100 in steps of 1. 0 = muted.
-   * Independent of the three `*_sound` flags — see `alerts.ts::soundAudible` (ADR-0028).
+   * Independent of the four `*_sound` flags, see `alerts.ts::soundAudible` (ADR-0028).
    */
   notify_volume: number;
   hide_dock: boolean;
   /** Experimental: read a CDN's block page for every service that doesn't override it (ADR-0051). */
   check_blocks: boolean;
+  /** Follow the system proxy for HTTPS checks and the IP lookup. */
+  use_system_proxy: boolean;
+  /** Load service icons from Google, which then sees the monitored host names. */
+  site_icons: boolean;
   /** The orb's and the menu-bar icon's picture. In the config because the backend draws the tray. */
   status_icon: StatusIcon;
   /** Menu bar only: the icon cut out of a filled rounded square instead of drawn bare. */

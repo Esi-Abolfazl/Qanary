@@ -54,7 +54,7 @@ const SNAPSHOT: Snapshot = {
           id: "s1",
           label: "Google",
           state: "up",
-          endpoints: [{ id: "e1", host: "google.com", state: "up", latency_ms: 20 }],
+          endpoints: [{ id: "e1", host: "google.com", state: "up", latency_ms: 20, port: 443, reason: null, checked_at: null }],
         },
       ],
       all_down: false,
@@ -63,9 +63,10 @@ const SNAPSHOT: Snapshot = {
     },
   ],
   overall: "green",
-  wan: { ip: "1.2.3.4", country_code: "US", country_name: "United States", flag_emoji: "🇺🇸" },
+  wan: { ip: "1.2.3.4", country_code: "US", country_name: "United States", flag_emoji: "🇺🇸", checked_at: 0 },
   cut_off: false,
   settled: true,
+  via_proxy: false,
 };
 
 const CONFIG: Config = {
@@ -81,10 +82,14 @@ const CONFIG: Config = {
   up_sound: false,
   blocked_notify: false,
   blocked_sound: false,
+  country_notify: false,
+  country_sound: false,
   // Independent of the *_sound flags (ADR-0028) — a stored level survives every flag being off.
   notify_volume: 70,
   hide_dock: false,
   check_blocks: false,
+  use_system_proxy: true,
+  site_icons: true,
   status_icon: "rings",
   tray_filled: false,
   tray_shape: "same",
@@ -164,22 +169,22 @@ describe("App", () => {
     const blocked = (cause?: "cloudflare" | "akamai") => ({
       ...SNAPSHOT,
       lists: [{ ...SNAPSHOT.lists[0], services: [{ ...SNAPSHOT.lists[0].services[0], state: "blocked" as const,
-        endpoints: [{ id: "e1", host: "google.com", state: "blocked" as const, latency_ms: 20, cause }] }] }],
+        endpoints: [{ id: "e1", host: "google.com", state: "blocked" as const, latency_ms: 20, cause, port: 443, reason: null, checked_at: null }] }] }],
     });
     vi.mocked(api.getSnapshot).mockResolvedValue(blocked("cloudflare"));
     const first = render(<App />);
-    expect(await screen.findByTitle(/Blocked by Cloudflare/)).toBeInTheDocument();
+    expect(await screen.findAllByTitle(/Blocked by Cloudflare/)).not.toHaveLength(0);
     first.unmount();
 
     vi.mocked(api.getSnapshot).mockResolvedValue(blocked("akamai"));
     const second = render(<App />);
-    expect(await screen.findByTitle(/Blocked by Akamai/)).toBeInTheDocument();
+    expect(await screen.findAllByTitle(/Blocked by Akamai/)).not.toHaveLength(0);
     second.unmount();
 
-    // Without a cause it is the generic interception text.
+    // Without a cause it is the generic text.
     vi.mocked(api.getSnapshot).mockResolvedValue(blocked());
     render(<App />);
-    expect(await screen.findByTitle(/likely interception/)).toBeInTheDocument();
+    expect(await screen.findAllByTitle(/Blocked\. Connected, but HTTPS failed/)).not.toHaveLength(0);
     expect(screen.queryByTitle(/Blocked by Cloudflare/)).toBeNull();
   });
 
@@ -568,7 +573,7 @@ describe("App", () => {
     expect(wifi?.querySelector(".orb-slash"), "no slash: the \"!\" is the mark now").toBeNull();
   });
 
-  it("the ☰ opens Add list, Edit order and Settings, nearest first, and closes after a pick", async () => {
+  it("the ☰ opens Add list, Edit order, Settings and Recent changes, nearest first, and closes after a pick", async () => {
     const user = userEvent.setup();
     const { container } = render(<App />);
     await waitFor(() => screen.getByText("All clear"));
@@ -580,7 +585,7 @@ describe("App", () => {
     expect(menu).toHaveAttribute("aria-expanded", "true");
     const drawer = screen.getByRole("group", { name: "App actions" });
     expect(within(drawer).getAllByRole("button").map((b) => b.getAttribute("aria-label")))
-      .toEqual(["Add list", "Edit order", "Settings"]);
+      .toEqual(["Add list", "Edit order", "Settings", "Recent changes"]);
 
     await user.click(within(drawer).getByRole("button", { name: "Add list" }));
     expect(menu).toHaveAttribute("aria-expanded", "false");
@@ -660,7 +665,7 @@ describe("App", () => {
     await waitFor(() => screen.getByText("All clear"));
     await heroAction(user, /^settings$/i);
 
-    for (const name of ["Appearance", "Config", /^IP providers/, /^Probe interval/, /^Critical-list alerts/, "System"]) {
+    for (const name of ["Appearance", "Config", /^IP providers/, /^Probe interval/, "Alerts", "System"]) {
       const group = screen.getByRole("group", { name });
       expect(group.firstElementChild).toHaveClass("settings-card-title");
     }
@@ -797,7 +802,7 @@ describe("App", () => {
         overall: "red",
         lists: [{ ...SNAPSHOT.lists[0], critical: true, all_down: true,
           services: [{ ...SNAPSHOT.lists[0].services[0], state: "down",
-            endpoints: [{ id: "e1", host: "google.com", state: "down", latency_ms: null }] }] }],
+            endpoints: [{ id: "e1", host: "google.com", state: "down", latency_ms: null, port: 443, reason: null, checked_at: null }] }] }],
       });
       const alarm = await renderPulse();
       await screen.findByText("Something’s wrong");
@@ -831,7 +836,7 @@ describe("App", () => {
             ...SNAPSHOT.lists[0],
             services: [
               SNAPSHOT.lists[0].services[0],
-              { id: "s2", label: "Telegram", state: "checking", endpoints: [{ id: "e2", host: "t.me", state: "checking", latency_ms: null }] },
+              { id: "s2", label: "Telegram", state: "checking", endpoints: [{ id: "e2", host: "t.me", state: "checking", latency_ms: null, port: 443, reason: null, checked_at: null }] },
             ],
           },
         ],
@@ -854,7 +859,7 @@ describe("App", () => {
             ...SNAPSHOT.lists[0],
             services: [
               SNAPSHOT.lists[0].services[0],
-              { id: "s2", label: "Telegram", state: "checking", endpoints: [{ id: "e2", host: "t.me", state: "checking", latency_ms: null }] },
+              { id: "s2", label: "Telegram", state: "checking", endpoints: [{ id: "e2", host: "t.me", state: "checking", latency_ms: null, port: 443, reason: null, checked_at: null }] },
             ],
           },
         ],
@@ -1134,10 +1139,10 @@ describe("App", () => {
       await heroAction(user, /^settings$/i);
       return {
         slider: screen.getByLabelText(/sound volume/i) as HTMLInputElement,
-        downSound: screen.getByRole("checkbox", { name: /sound on outage/i }),
-        upSound: screen.getByRole("checkbox", { name: /sound on recovery/i }),
+        downSound: screen.getByRole("checkbox", { name: /sound when down/i }),
+        upSound: screen.getByRole("checkbox", { name: /sound when back up/i }),
         blockedSound: screen.getByRole("checkbox", {
-          name: /sound on blocked list/i,
+          name: /sound when blocked/i,
         }),
       };
     }
@@ -1146,7 +1151,7 @@ describe("App", () => {
       const { slider } = await openAlertSettings(userEvent.setup());
       expect(slider).toBeDisabled();
       expect(slider.value).toBe("70"); // the stored level, not 0
-      expect(screen.getByText(/enable a sound alert/i)).toBeInTheDocument();
+      expect(screen.getByText(/turn on a sound to set/i)).toBeInTheDocument();
     });
 
     it("checking a Sound box enables the slider without changing the level", async () => {
@@ -1236,7 +1241,7 @@ describe("App", () => {
       id,
       host,
       state,
-      latency_ms: state === "up" ? 42 : null,
+      latency_ms: state === "up" ? 42 : null, port: 443, reason: null, checked_at: null
     });
     const snapWith = (list: Partial<Snapshot["lists"][0]>): Snapshot => ({
       ...SNAPSHOT,
@@ -1359,7 +1364,7 @@ describe("App", () => {
         render(<App />);
         await waitFor(() => screen.getByText("Claude"));
         const name = screen.getByRole("button", { name: "Claude" });
-        expect(name).toHaveAttribute("title", "Check all 3 hosts now");
+        expect(name).toHaveAttribute("title", "Claude\nCheck all 3 hosts now");
 
         await user.click(name);
         expect(api.checkNow).toHaveBeenCalledWith("internet", "g", undefined); // no endpoint = all
@@ -1396,7 +1401,7 @@ describe("App", () => {
       it("a closed group shows ~average latency of the hosts that answered; open, it hides it", async () => {
         const user = userEvent.setup();
         const e = (id: string, host: string, state: "up" | "down", ms: number | null) => ({
-          id, host, state, latency_ms: ms,
+          id, host, state, latency_ms: ms, port: 443, reason: null, checked_at: null
         });
         vi.mocked(api.getSnapshot).mockResolvedValue(
           snapWith({
@@ -1424,7 +1429,7 @@ describe("App", () => {
       });
 
       it("a closed group with no answering host shows no average; a checking one shows Pinging…", async () => {
-        const down = (id: string, host: string) => ({ id, host, state: "down" as const, latency_ms: null });
+        const down = (id: string, host: string) => ({ id, host, state: "down" as const, latency_ms: null , port: 443, reason: null, checked_at: null});
         vi.mocked(api.getSnapshot).mockResolvedValue(
           snapWith({
             services: [{ id: "g", label: "Claude", state: "down", endpoints: [down("a", "a.com"), down("b", "b.com")] }],
@@ -1442,7 +1447,7 @@ describe("App", () => {
                 id: "g",
                 label: "Claude",
                 state: "checking",
-                endpoints: [{ id: "a", host: "a.com", state: "up", latency_ms: 40 }, { id: "b", host: "b.com", state: "checking", latency_ms: null }],
+                endpoints: [{ id: "a", host: "a.com", state: "up", latency_ms: 40, port: 443, reason: null, checked_at: null }, { id: "b", host: "b.com", state: "checking", latency_ms: null, port: 443, reason: null, checked_at: null }],
               },
             ],
           }),
@@ -1499,7 +1504,7 @@ describe("App", () => {
       it("a group's other host can still be checked while one host is being checked", async () => {
         const user = userEvent.setup();
         const e = (id: string, host: string, state: "up" | "checking") => ({
-          id, host, state, latency_ms: state === "up" ? 30 : null,
+          id, host, state, latency_ms: state === "up" ? 30 : null, port: 443, reason: null, checked_at: null
         });
         vi.mocked(api.getSnapshot).mockResolvedValue(
           snapWith({
@@ -1546,7 +1551,7 @@ describe("App", () => {
         const { container } = render(<App />);
         await waitFor(() => screen.getByText("Google"));
         const chip = container.querySelector(".list-name")!;
-        expect(chip.querySelector("h2")).toHaveAttribute("title", expect.stringContaining("check the whole list"));
+        expect(chip.querySelector("h2")).toHaveAttribute("title", expect.stringContaining("Check the whole list"));
 
         await user.click(chip); // anywhere on the chip, not only on the text
         expect(api.checkList).toHaveBeenCalledTimes(1);
@@ -1622,7 +1627,7 @@ describe("App", () => {
               label: "Cursor",
               state: "reachable",
               endpoints: [
-                { id: "w1", host: "*.cursor.sh", state: "reachable", latency_ms: null },
+                { id: "w1", host: "*.cursor.sh", state: "reachable", latency_ms: null, port: 443, reason: null, checked_at: null },
               ],
             },
           ],
@@ -1635,7 +1640,7 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByText("*.cursor.sh")).toBeInTheDocument());
     // TCP-only note shown in place of latency, and the dot carries the reachable title.
     expect(screen.getByText("TCP only")).toBeInTheDocument();
-    expect(screen.getByTitle(/reachable \(tcp only\)/i)).toBeInTheDocument();
+    expect(screen.getByTitle(/Reachable\. The port answered/)).toBeInTheDocument();
   });
 
   it("cut-off shows the offline headline and marks the shared ancestor for all-red dots", async () => {
@@ -1646,7 +1651,7 @@ describe("App", () => {
     handleSnapshot({ ...SNAPSHOT, cut_off: true });
 
     expect(await screen.findByText("You're offline")).toBeInTheDocument();
-    expect(screen.getByText("Can't reach anything — check your connection.")).toBeInTheDocument();
+    expect(screen.getByText("Can't reach anything. Check your connection.")).toBeInTheDocument();
     // The class lives on the shared ancestor (main.app), not the header, so the
     // .cut-off CSS override reaches ServiceRow's dots too (see App.css).
     expect(document.querySelector("main.app.cut-off")).not.toBeNull();
@@ -1659,7 +1664,7 @@ describe("App", () => {
   describe("alert batch (idle-debounced)", () => {
     const OFFLINE = {
       title: "You're offline",
-      body: "Can't reach anything — check your connection.",
+      body: "Can't reach anything. Check your connection.",
     };
     /** SNAPSHOT's only list is non-critical, so it can never transition. Make it critical. */
     const CRIT: Snapshot = {
@@ -1685,7 +1690,7 @@ describe("App", () => {
               ...CRIT.lists[0].services[0],
               state: "checking",
               endpoints: [
-                { id: "e1", host: "google.com", state: "checking", latency_ms: null },
+                { id: "e1", host: "google.com", state: "checking", latency_ms: null, port: 443, reason: null, checked_at: null },
               ],
             },
           ],
@@ -1752,7 +1757,7 @@ describe("App", () => {
       const blockedService = {
         ...CRIT.lists[0].services[0],
         state: "blocked" as const,
-        endpoints: [{ id: "e1", host: "google.com", state: "blocked" as const, latency_ms: 40 }],
+        endpoints: [{ id: "e1", host: "google.com", state: "blocked" as const, latency_ms: 40, port: 443, reason: null, checked_at: null }],
       };
       const BLOCKED: Snapshot = {
         ...CRIT,
@@ -1867,8 +1872,8 @@ describe("App", () => {
       await settle(QUIET_MS);
       expect(sendNotification).toHaveBeenCalledTimes(2);
       expect(sendNotification).toHaveBeenLastCalledWith({
-        title: "Total outage",
-        body: "All critical lists are down.",
+        title: "Outage",
+        body: "\u2068Internet\u2069 is unreachable.",
       });
     });
 
@@ -1881,11 +1886,12 @@ describe("App", () => {
       await settle(QUIET_MS);
       expect(sendNotification).toHaveBeenCalledTimes(1); // "You're offline"; outage held
 
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       // Same flags as mount(): only the list is gone, so reconcile is what keeps it quiet.
       vi.mocked(api.removeList).mockResolvedValue({ ...CONFIG, down_notify: true, lists: [] });
       fireEvent.click(screen.getByTitle("List options"));
       fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
+      expect(api.removeList).not.toHaveBeenCalled(); // it asks first
+      fireEvent.click(screen.getByRole("button", { name: "Delete list" }));
       await act(async () => {
         await settle(0);
       });
@@ -1907,8 +1913,8 @@ describe("App", () => {
       await settle(QUIET_MS);
       expect(sendNotification).toHaveBeenCalledTimes(1);
       expect(sendNotification).toHaveBeenCalledWith({
-        title: "Total outage",
-        body: "All critical lists are down.",
+        title: "Outage",
+        body: "\u2068Internet\u2069 is unreachable.",
       });
 
       // A later round reaches cut-off — new, worse information, so it speaks too.
@@ -1930,8 +1936,8 @@ describe("App", () => {
       await settle(QUIET_MS);
       expect(sendNotification).toHaveBeenCalledTimes(1);
       expect(sendNotification).toHaveBeenLastCalledWith({
-        title: "Total outage",
-        body: "All critical lists are down.",
+        title: "Outage",
+        body: "\u2068Internet\u2069 is unreachable.",
       });
 
       // The placeholder round: repaint only.
@@ -2073,7 +2079,7 @@ describe("App", () => {
         expect(sendNotification).not.toHaveBeenCalled();
       });
 
-      // A10: a cut-off with no list transition has nothing in pendingRef to re-arm on.
+      // A10: a cut-off alone, with no critical list down, is owed too.
       it("a cut-off edge the sleep interrupted is still announced, once", async () => {
         const { sendNotification } = await import("@tauri-apps/plugin-notification");
         const handleSnapshot = await mount({ down_notify: true });
@@ -2104,8 +2110,8 @@ describe("App", () => {
         await settle(QUIET_MS);
         expect(sendNotification).toHaveBeenCalledTimes(1);
         expect(sendNotification).toHaveBeenCalledWith({
-          title: "Total outage",
-          body: "All critical lists are down.",
+          title: "Outage",
+          body: "\u2068Internet\u2069 is unreachable.",
         });
       });
 

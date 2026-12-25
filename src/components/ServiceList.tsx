@@ -1,28 +1,37 @@
-import { useEffect, useRef, useState } from "react";
 import type { ListStatus } from "../types";
-import { ServiceRow } from "./ServiceRow";
+import { ServiceRow, type RowInfo } from "./ServiceRow";
 import { Icon } from "./Icon";
 import { useCollapsible } from "./useCollapsible";
 import { useHoverScroll } from "./useHoverScroll";
+import { useMenu } from "./useMenu";
 import type { GripProps } from "../App";
 import {
   DndContext,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
-import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
 // Thin sortable shell for service-level drag. Only mounted inside the inner DndContext
 // (when reorderMode). Calls useSortable and passes grip props to ServiceRow.
 function SortableRow({
   s,
+  info,
   onRemove,
   onEdit,
 }: {
   s: ListStatus["services"][number];
+  info: RowInfo;
   onRemove: () => Promise<unknown>;
   onEdit: () => void;
 }) {
@@ -31,6 +40,7 @@ function SortableRow({
   return (
     <ServiceRow
       status={s}
+      info={info}
       onRemove={onRemove}
       onEdit={onEdit}
       sortRef={setNodeRef}
@@ -43,10 +53,11 @@ function SortableRow({
 
 export function ServiceList({
   list,
+  rowInfo,
   reorderMode,
   onReorderServices,
   onRemoveService,
-  onRemoveList,
+  onDeleteList,
   onEditList,
   onAddService,
   onEditService,
@@ -61,10 +72,12 @@ export function ServiceList({
   gripAttributes,
 }: {
   list: ListStatus;
+  rowInfo: RowInfo;
   reorderMode: boolean;
   onReorderServices: (listId: string, newIds: string[]) => void;
   onRemoveService: (listId: string, serviceId: string) => Promise<unknown>;
-  onRemoveList: (listId: string) => Promise<unknown>;
+  /** Ask first: App opens the confirmation. */
+  onDeleteList: (list: ListStatus) => void;
   onEditList: (listId: string, name: string, icon: string, critical: boolean) => void;
   onAddService: (listId: string, listName: string) => void;
   onEditService: (listId: string, serviceId: string) => void;
@@ -77,12 +90,10 @@ export function ServiceList({
   const allDown = list.all_down && list.services.length > 0;
   const critDown = list.critical && allDown;
   const upCount = list.services.filter((s) => s.state !== "down").length;
-  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useMenu();
   // Read from the snapshot, never copied into local state: a remount (entering/leaving reorder
   // mode) would reset a copy to a stale value.
   const collapsed = list.collapsed;
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
   const { mounted: bodyMounted, anim: bodyAnim } = useCollapsible(!collapsed);
   const nameScroll = useHoverScroll<HTMLElement>();
   // Every service is already being checked: another click on the list name would only queue
@@ -91,35 +102,11 @@ export function ServiceList({
     list.services.length > 0 &&
     list.services.every((s) => s.endpoints.length > 0 && s.endpoints.every((e) => e.state === "checking"));
 
-  // PointerSensor for inner service-level drag.
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    function handleClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [menuOpen]);
-
-  async function handleDelete() {
-    setMenuOpen(false);
-    if (!window.confirm(`Delete "${list.name}"?`)) return;
-    setDeleteBusy(true);
-    try {
-      await onRemoveList(list.id);
-    } finally {
-      setDeleteBusy(false);
-    }
-  }
-
-  function handleEdit() {
-    setMenuOpen(false);
-    onEditList(list.id, list.name, list.icon, list.critical);
-  }
+  // Inner service-level drag.
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   function handleToggleCollapse() {
     onToggleCollapse(list.id, !collapsed);
@@ -144,6 +131,7 @@ export function ServiceList({
           <SortableRow
             key={s.id}
             s={s}
+            info={rowInfo}
             onRemove={() => onRemoveService(list.id, s.id)}
             onEdit={() => onEditService(list.id, s.id)}
           />
@@ -159,6 +147,7 @@ export function ServiceList({
         <ServiceRow
           key={s.id}
           status={s}
+          info={rowInfo}
           onRemove={() => onRemoveService(list.id, s.id)}
           onEdit={() => onEditService(list.id, s.id)}
           onCheck={(endpointId) => onCheckService(list.id, s.id, endpointId)}
@@ -201,17 +190,18 @@ export function ServiceList({
           {/* A long name is cut with an ellipsis; hovering scrolls it to its end. */}
           <h2
             className="list-name-text"
-            title={reorderMode ? list.name : `${list.name} — click to check the whole list`}
+            title={reorderMode ? list.name : `${list.name}\nCheck the whole list now`}
           >
             {/* The inner element is what is clipped and scrolled on hover (see .list-name-btn). */}
             {reorderMode ? (
-              <span className="list-name-clip" ref={nameScroll.ref as React.Ref<HTMLSpanElement>}>
+              <span className="list-name-clip" dir="auto" ref={nameScroll.ref as React.Ref<HTMLSpanElement>}>
                 <span>{list.name}</span>
               </span>
             ) : (
               <button
                 type="button"
                 className="list-name-btn"
+                dir="auto"
                 ref={nameScroll.ref as React.Ref<HTMLButtonElement>}
               >
                 {/* The text run: this is what the hover glide moves (see useHoverScroll). */}
@@ -251,36 +241,39 @@ export function ServiceList({
           </button>
         )}
         {!reorderMode && (
-          <div className="list-menu-wrap" ref={menuRef}>
+          <div className="list-menu-wrap" ref={menu.wrapRef}>
             <button
+              ref={menu.buttonRef}
               className="list-menu-btn"
-              onClick={() => setMenuOpen((o) => !o)}
+              data-list-menu={list.id}
+              onClick={menu.toggle}
               title="List options"
               aria-haspopup="menu"
-              aria-expanded={menuOpen}
+              aria-expanded={menu.open}
             >
               <Icon name="ellipsisHorizontal" />
             </button>
-            {menuOpen && (
-              <div className="list-dropdown">
-                <button className="list-dropdown-item" onClick={handleEdit}>
+            {menu.open && (
+              <div className={`list-dropdown${menu.up ? " list-dropdown-up" : ""}`}>
+                <button
+                  className="list-dropdown-item"
+                  onClick={() =>
+                    menu.choose(() => onEditList(list.id, list.name, list.icon, list.critical))
+                  }
+                >
                   <Icon name="edit" size={15} />
                   Edit
                 </button>
                 <button
                   className="list-dropdown-item"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onEditOrder();
-                  }}
+                  onClick={() => menu.choose(onEditOrder)}
                 >
                   <Icon name="order" size={15} />
                   Edit order
                 </button>
                 <button
                   className="list-dropdown-item list-dropdown-delete"
-                  onClick={handleDelete}
-                  disabled={deleteBusy}
+                  onClick={() => menu.choose(() => onDeleteList(list))}
                 >
                   <Icon name="trash" size={15} />
                   Delete
