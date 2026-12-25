@@ -55,14 +55,17 @@ export function ListModal({
             className="modal-icon-input"
             placeholder="🌐"
             value={icon}
-            onChange={(e) => setIcon(e.target.value)}
-            maxLength={4}
+            // One character as people see it (a joined emoji stays whole): the one just typed.
+            onChange={(e) =>
+              setIcon([...new Intl.Segmenter().segment(e.target.value.trim())].pop()?.segment ?? "")
+            }
             aria-label="Icon"
             disabled={busy}
           />
           <input
             ref={nameRef}
             className="modal-name-input"
+            dir="auto"
             placeholder="List name"
             value={name}
             onChange={(e) => { setName(e.target.value); setNameMissing(false); setError(""); }}
@@ -83,11 +86,11 @@ export function ListModal({
           className="modal-critical"
           onClick={() => setCritical((v) => !v)}
           disabled={busy}
-          title="When on, this list going fully down raises a red alarm. When off, it only warns (yellow)."
+          title="When every service in this list is down, the app turns red and your alerts for critical lists apply. When off, the app only shows a warning."
         >
           <span className="modal-critical-label">
             Critical
-            <small>All down turns the app red</small>
+            <small>Turns the app red and can alert you</small>
           </span>
           <span className="modal-switch" aria-hidden="true" />
         </button>
@@ -95,7 +98,7 @@ export function ListModal({
         <div className="modal-actions">
           <button type="button" className="modal-cancel" onClick={onClose} disabled={busy}>Cancel</button>
           <button type="submit" className="modal-save" disabled={busy}>
-            {busy ? "Saving…" : "Save"}
+            {mode === "add" ? (busy ? "Adding…" : "Add") : busy ? "Saving…" : "Save"}
           </button>
         </div>
       </form>

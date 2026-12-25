@@ -1,7 +1,8 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { endpointsToText, parseEndpoints, parseServiceLines } from "../utils/parseServices";
 import type { Service, ServiceDraft } from "../types";
 import { Dialog } from "./Dialog";
+import { Segmented } from "./Segmented";
 
 /** The service's block-check override: null follows the Settings switch. */
 type BlockChoice = boolean | null;
@@ -10,7 +11,7 @@ type BlockChoice = boolean | null;
  * Add/edit modal for services.
  *
  * Add mode:  one textarea, each line = one service ("Label: h1, h2").
- * Edit mode: separate Label and Endpoints fields, pre-filled from the stored Service, so saving
+ * Edit mode: separate Name and Hosts fields, pre-filled from the stored Service, so saving
  *            can only ever produce that one service with the label as typed (no text grammar to
  *            round-trip through — the old `label: hosts` round-trip corrupted bare-host services).
  */
@@ -36,13 +37,21 @@ export function ServiceModal({
   const [helpOpen, setHelpOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // What can't be read in the field, shown under it. `error` is what the save itself reports.
+  const [fieldError, setFieldError] = useState("");
   const blockId = useId();
+  const nameId = useId();
+  const hostsId = useId();
+  const errId = useId();
+  const hintId = useId();
+  const fieldRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
 
   useEffect(() => {
     setLabel(initial?.label ?? "");
     setHosts(initial ? endpointsToText(initial.endpoints) : "");
     setCheckBlock(initial?.check_block ?? null);
     setError("");
+    setFieldError("");
   }, [initial]);
 
   function parse(): { drafts: ServiceDraft[]; invalid: string[] } {
@@ -52,22 +61,35 @@ export function ServiceModal({
     return { drafts: [{ label: label.trim() || endpoints[0].host, endpoints }], invalid };
   }
 
+  /** Advice for the likeliest cause of an unreadable entry, or none. */
+  function hintFor(invalid: string[]): string {
+    if (invalid.some((l) => l.includes("[") || l.includes("::"))) return ". IPv6 addresses aren't supported.";
+    const ports = invalid.flatMap((l) => [...l.matchAll(/[^\s:,،]+:(\d+)\s*(?=[,،\/]|$)/g)]);
+    if (ports.some((m) => Number(m[1]) < 1 || Number(m[1]) > 65535)) return ". Use a port from 1 to 65535.";
+    if (mode === "add" && invalid.some((l) => l.includes(":")))
+      return '. Write "Name: host.com", with a space after the colon.';
+    return "";
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const parsed = parse();
     const { invalid } = parsed;
     const drafts = parsed.drafts.map((d) => ({ ...d, check_block: checkBlock }));
     if (invalid.length > 0) {
-      const hint = mode === "add" ? '. Write "Name: host.com", with a space after the colon.' : "";
-      setError(`Can't read: ${invalid.join(" · ")}${hint}`);
+      const hint = hintFor(invalid);
+      // Three at most, and cut: a long list would push Save out of the dialog.
+      const shown = invalid.slice(0, 3).map((s) => (s.length > 60 ? `${s.slice(0, 60)}…` : s));
+      const more = invalid.length > 3 ? ` and ${invalid.length - 3} more` : "";
+      rejectField(`Can't read: ${shown.join(" · ")}${more}${hint}`);
       return;
     }
     if (drafts.length === 0) {
-      setError("Enter at least one valid host.");
+      rejectField("Enter at least one valid host.");
       return;
     }
     setBusy(true);
-    setError("");
+    clearError();
     try {
       await onSave(drafts);
       onClose();
@@ -80,57 +102,89 @@ export function ServiceModal({
 
   const title = mode === "add" ? `Add service to ${listName}` : `Edit service in ${listName}`;
   const submitLabel = busy ? (mode === "add" ? "Adding…" : "Saving…") : (mode === "add" ? "Add" : "Save");
-  const clearError = () => setError("");
+  const clearError = () => {
+    setError("");
+    setFieldError("");
+  };
+  function rejectField(message: string) {
+    setError("");
+    setFieldError(message);
+    fieldRef.current?.focus();
+  }
+  const fieldProps = {
+    ref: fieldRef,
+    "aria-invalid": !!fieldError,
+    "aria-describedby": fieldError ? `${errId} ${hintId}` : hintId,
+  };
+  const underField = (
+    <>
+      {fieldError && <p className="modal-error" id={errId} role="alert">{fieldError}</p>}
+      <p className="modal-hint" id={hintId}>
+        {mode === "add"
+          ? "One service per line. Separate its hosts with commas. The name is optional."
+          : "Separate hosts with commas. Add :port for anything other than 443."}
+      </p>
+    </>
+  );
 
   return (
     <Dialog title={title} busy={busy} onClose={onClose}>
       <form onSubmit={handleSubmit} className="modal-form">
         {mode === "add" ? (
-          <div className="modal-row">
-            <textarea
-              className="modal-textarea"
-              placeholder={"Label: host1.com, host2.com:8080, host3.com\nOther service: api.example.com"}
-              value={text}
-              onChange={(e) => { setText(e.target.value); clearError(); }}
-              rows={5}
-              disabled={busy}
-              aria-label="Services"
-              data-autofocus
-            />
-          </div>
-        ) : (
           <>
             <div className="modal-row">
+              <textarea
+                className="modal-textarea"
+                placeholder={"Name: host1.com, host2.com:8080, host3.com\nOther service: api.example.com"}
+                value={text}
+                onChange={(e) => { setText(e.target.value); clearError(); }}
+                rows={5}
+                disabled={busy}
+                aria-label="Services"
+                data-autofocus
+                {...fieldProps}
+              />
+            </div>
+            {underField}
+          </>
+        ) : (
+          <>
+            <label className="modal-field-label" htmlFor={nameId}>Name (optional)</label>
+            <div className="modal-row">
               <input
+                id={nameId}
                 className="modal-name-input"
-                placeholder="Label (optional)"
+                dir="auto"
+                placeholder="Name"
                 value={label}
                 onChange={(e) => { setLabel(e.target.value); clearError(); }}
                 disabled={busy}
-                aria-label="Label"
               />
             </div>
+            <label className="modal-field-label" htmlFor={hostsId}>Hosts</label>
             <div className="modal-row">
               <input
+                id={hostsId}
                 className="modal-name-input"
                 placeholder="host1.com, host2.com:8080"
                 value={hosts}
                 onChange={(e) => { setHosts(e.target.value); clearError(); }}
                 disabled={busy}
-                aria-label="Endpoints"
                 data-autofocus
+                {...fieldProps}
               />
             </div>
+            {underField}
           </>
         )}
         <div className="modal-block-row">
           <span className="modal-block-label">
             <span id={blockId}>
-              Check Cloudflare block <em>(experimental)</em>
+              Block check
             </span>
             <button
               type="button"
-              className="modal-help"
+              className="icon-help"
               aria-expanded={helpOpen}
               aria-label="What does this do?"
               title="What does this do?"
@@ -139,41 +193,27 @@ export function ServiceModal({
               ?
             </button>
           </span>
-          <div className="seg seg-block" role="radiogroup" aria-labelledby={blockId}>
-            {([
+          <Segmented<BlockChoice>
+            className="seg-block"
+            labelledBy={blockId}
+            options={[
               [null, `Default (${globalCheckBlock ? "on" : "off"})`],
               [true, "On"],
               [false, "Off"],
-            ] as const).map(([value, text]) => (
-              <button
-                key={String(value)}
-                type="button"
-                role="radio"
-                aria-checked={checkBlock === value}
-                className="seg-opt"
-                onClick={() => setCheckBlock(value)}
-                disabled={busy}
-              >
-                {text}
-              </button>
-            ))}
-          </div>
+            ]}
+            value={checkBlock}
+            onChange={setCheckBlock}
+            disabled={busy}
+          />
         </div>
         {helpOpen && (
           <p className="modal-hint modal-block-help" role="note">
-            Some sites behind Cloudflare or Akamai refuse your IP (a VPN's, often) and show a "you have been
-            blocked" page. Normally Qanary still counts that as Up. With this on, when the site answers 403,
-            Qanary reads that page once and marks the site Blocked if it is a block page. It reads again only
-            after your IP or network changes, so it adds almost no traffic. Default follows Settings › Block
-            check; On or Off sets it for this service only.
+            Experimental. Some sites on Cloudflare or Akamai refuse your IP, often a VPN's, and show a block
+            page. Qanary normally counts them as Up. Turn this on to mark them Blocked. Default follows
+            Settings › Block check.
           </p>
         )}
         {error && <p className="modal-error" role="alert">{error}</p>}
-        <p className="modal-hint">
-          {mode === "add"
-            ? "One line per service. Commas separate endpoints. Label is optional."
-            : "Commas separate endpoints. Add :port for anything other than 443."}
-        </p>
         <div className="modal-actions">
           <button type="button" className="modal-cancel" onClick={onClose} disabled={busy}>
             Cancel

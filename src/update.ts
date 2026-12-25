@@ -46,7 +46,7 @@ export async function downloadUpdate(
   const stalled = new Promise<never>((_, reject) => {
     giveUp = () => {
       abandoned = true;
-      reject(new Error("The download stopped moving."));
+      reject(new Error("The download stalled. Try again."));
     };
   });
   const watch = () => {

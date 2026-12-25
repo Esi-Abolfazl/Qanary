@@ -272,7 +272,7 @@ export function fireBatch(
 
   if (owed.offline) {
     if (config?.down_notify)
-      void notify("You're offline", "Can't reach anything. Check your connection.");
+      void notify("You’re offline", "Can’t reach anything. Check your connection.");
     if (config?.down_sound) playSfx(downSfx, config?.notify_volume);
     const lists = new Map(told.lists);
     for (const l of s.lists) {

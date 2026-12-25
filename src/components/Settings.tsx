@@ -35,19 +35,16 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
-import { useTheme, type ThemeMode } from "../theme";
+import { Segmented } from "./Segmented";
+import { VERTICAL_SCROLL, reducedMotion, verticalOnly } from "../utils/motion";
+import { useTheme } from "../theme";
 import { StatusIconPicker } from "./StatusIconPicker";
 
-const THEME_ICON: Record<ThemeMode, "sun" | "moon" | "monitor"> = {
-  light: "sun",
-  dark: "moon",
-  system: "monitor",
-};
-const THEME_LABEL: Record<ThemeMode, string> = {
-  light: "Light",
-  dark: "Dark",
-  system: "System",
-};
+const THEMES = [
+  ["system", "System"],
+  ["light", "Light"],
+  ["dark", "Dark"],
+] as const;
 
 /** The keys that move a range input. Tab lands on it too, and must not play the preview. */
 const SLIDER_KEYS = new Set([
@@ -93,14 +90,21 @@ function SortableProviderSlot({
   slot,
   placeholder,
   onChange,
+  position,
 }: {
   slot: ProviderSlot;
   placeholder: string;
   onChange: (id: string, val: string) => void;
+  /** From 1, to tell the fields apart without seeing them. */
+  position: number;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition } =
-    useSortable({ id: slot.id });
-  const style = { transform: CSS.Translate.toString(transform), transition };
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
+    useSortable({ id: slot.id, transition: reducedMotion() ? null : undefined });
+  const style = {
+    transform: CSS.Translate.toString(transform),
+    transition,
+    zIndex: isDragging ? 2 : undefined,
+  };
   return (
     <div className="provider-slot" ref={setNodeRef} style={style}>
       <button
@@ -109,10 +113,12 @@ function SortableProviderSlot({
         {...listeners}
         {...attributes}
         title="Drag to reorder"
+        aria-label={`Reorder IP provider ${position}`}
       >
         <Icon name="grip" size={14} />
       </button>
       <input
+        aria-label={`IP provider ${position}`}
         className="provider-input provider-input-sortable"
         placeholder={placeholder}
         value={slot.value}
@@ -212,20 +218,36 @@ export function Settings({
   // Path picked for import, awaiting the overwrite confirmation. null = no pending import.
   const [pendingImport, setPendingImport] = useState<string | null>(null);
   const isMac = navigator.userAgent.includes("Mac");
-  // Theme + "Reset to defaults" used to live in the hero menu; they moved here unchanged.
-  const [theme, cycleTheme] = useTheme();
+  const [theme, setTheme] = useTheme();
+  const themeId = useId();
   const [confirmReset, setConfirmReset] = useState(false);
+
+  // Launch-at-login lives in the OS. The answer is the baseline Save compares against.
+  const readLogin = () =>
+    isEnabled()
+      .then((on) => {
+        setLoginEnabled(on);
+        setLoginInitial(on);
+      })
+      .catch(() => {});
 
   useEffect(() => {
     getVersion()
       .then(setVersion)
       .catch(() => {});
+    readLogin(); // read ahead, so the switch doesn't slide on when Settings first opens
   }, []);
 
   // Re-seed every time the modal opens, so closing without Save discards pending edits
-  // (reopening always shows the real, persisted state).
-  useEffect(() => {
-    if (!open || !config) return;
+  // (reopening always shows the real, persisted state). During render, not in an effect: a switch
+  // painted with its default first would slide to the saved value.
+  const seed = open ? config : null;
+  const [seededFrom, setSeededFrom] = useState<Config | null>(null);
+  if (seed !== seededFrom) {
+    setSeededFrom(seed);
+    if (seed) seedFrom(seed);
+  }
+  function seedFrom(config: Config) {
     setSlots(toSlots(config.ip_providers));
     setCriticalInterval(String(config.critical_interval_secs));
     setNoncriticalInterval(String(config.noncritical_interval_secs));
@@ -249,13 +271,10 @@ export function Settings({
     setSaveError(null);
     setInstallError(null);
     setConfirmReset(false);
-    // Launch-at-login lives in the OS — query it fresh as the baseline.
-    isEnabled()
-      .then((on) => {
-        setLoginEnabled(on);
-        setLoginInitial(on);
-      })
-      .catch(() => {});
+  }
+
+  useEffect(() => {
+    if (open && config) readLogin();
   }, [open, config]);
 
   // What the last visit reported or left half done is not today's news.
@@ -385,6 +404,17 @@ export function Settings({
     !!config?.lists.some((l) => l.critical),
     banners,
   );
+  const gapNotice = gap && (
+    <div className="notice alert-warning">
+      <Icon name="alert" size={18} />
+      <span>{gap.text}</span>
+      {gap.fix === "macos" && (
+        <button type="button" onClick={handleOpenNotificationSettings}>
+          Open System Settings
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <>
@@ -467,17 +497,7 @@ export function Settings({
               </div>
               {/* Below the switches, so they stay where they are when it comes and goes. */}
               <div className="alert-status" role="status">
-                {gap && (
-                  <div className="notice alert-warning">
-                    <Icon name="alert" size={18} />
-                    <span>{gap.text}</span>
-                    {gap.fix === "macos" && (
-                      <button type="button" onClick={handleOpenNotificationSettings}>
-                        Open System Settings
-                      </button>
-                    )}
-                  </div>
-                )}
+                {gap?.fix !== "volume" && gapNotice}
               </div>
               <p className="settings-note">
                 The first three watch your critical lists. Offline covers everything. Exit country
@@ -512,20 +532,27 @@ export function Settings({
               {!soundOn && (
                 <p className="settings-note">Turn on a sound to set the volume.</p>
               )}
+              {/* Under the slider that causes it, so the slider stays under the pointer. */}
+              <div className="alert-status" role="status">
+                {gap?.fix === "volume" && gapNotice}
+              </div>
             </SettingsCard>
 
             {/* Appearance. Theme is per device and applies at once; the status icon is drawn by the
                 backend too (menu bar), so it is config and waits for Save like the other cards. */}
             <SettingsCard title="Appearance">
-              <button
-                type="button"
-                className="config-action-btn theme-btn"
-                onClick={() => cycleTheme()}
-                title="Cycle theme"
-              >
-                <Icon name={THEME_ICON[theme]} size={14} />
-                <span>Theme: {THEME_LABEL[theme]}</span>
-              </button>
+              <div className="icon-pick-row">
+                <span className="icon-pick-label" id={themeId}>
+                  Theme
+                </span>
+                <Segmented
+                  className="seg-theme"
+                  labelledBy={themeId}
+                  options={THEMES}
+                  value={theme}
+                  onChange={setTheme}
+                />
+              </div>
               <StatusIconPicker
                 statusIcon={statusIcon}
                 onStatusIcon={setStatusIcon}
@@ -538,69 +565,13 @@ export function Settings({
               />
             </SettingsCard>
 
-            {/* Config export/import — standalone, NOT governed by the Save button. */}
-            <SettingsCard title="Config">
-              <div className="config-actions">
-                <button
-                  type="button"
-                  className="config-action-btn"
-                  onClick={async () => {
-                    setConfigMsg(null);
-                    const path = await saveDialog({
-                      defaultPath: "qanary-config.json",
-                      filters: [{ name: "JSON", extensions: ["json"] }],
-                    });
-                    if (!path) return;
-                    try {
-                      await exportConfig(path);
-                      setConfigMsg({ text: "Config exported.", kind: "ok" });
-                    } catch (e) {
-                      setConfigMsg({ text: `Export failed: ${e}`, kind: "err" });
-                    }
-                  }}
-                >
-                  Export…
-                </button>
-                <button
-                  type="button"
-                  className="config-action-btn"
-                  onClick={async () => {
-                    setConfigMsg(null);
-                    const path = await openDialog({
-                      filters: [{ name: "JSON", extensions: ["json"] }],
-                      multiple: false,
-                    });
-                    if (!path) return;
-                    // Confirm before overwriting — import is a full, destructive replace.
-                    setPendingImport(path as string);
-                  }}
-                >
-                  Import…
-                </button>
-              </div>
-              <button
-                type="button"
-                className="config-action-btn reset-danger reset-btn"
-                onClick={() => setConfirmReset(true)}
-              >
-                <Icon name="reset" size={14} />
-                <span>Reset to defaults</span>
-              </button>
-              {configMsg && (
-                <span
-                  className={
-                    configMsg.kind === "err"
-                      ? "config-msg config-msg-err"
-                      : "config-msg config-msg-ok"
-                  }
-                >
-                  {configMsg.text}
-                </span>
-              )}
-            </SettingsCard>
-
             <SettingsCard title="IP providers (drag to reorder)">
-              <DndContext sensors={sensors} onDragEnd={handleProviderDragEnd}>
+              <DndContext
+                sensors={sensors}
+                onDragEnd={handleProviderDragEnd}
+                modifiers={[verticalOnly]}
+                autoScroll={VERTICAL_SCROLL}
+              >
                 <SortableContext
                   items={slots.map((s) => s.id)}
                   strategy={verticalListSortingStrategy}
@@ -609,6 +580,7 @@ export function Settings({
                     <SortableProviderSlot
                       key={slot.id}
                       slot={slot}
+                      position={i + 1}
                       placeholder={
                         [
                           "ifconfig.me/ip",
@@ -624,7 +596,7 @@ export function Settings({
               </DndContext>
             </SettingsCard>
 
-            <SettingsCard title="Probe interval (seconds, min 10)">
+            <SettingsCard title="Check interval (seconds, min 10)">
               <div className="interval-row">
                 <label className="interval-label" htmlFor="critical-interval">
                   Critical lists
@@ -655,7 +627,7 @@ export function Settings({
                 />
               </div>
               <p className="settings-note">
-                Probing too often can look like abuse. Some services may rate-limit or block you.
+                Checking too often can look like abuse. Some services may limit or block you.
               </p>
             </SettingsCard>
 
@@ -695,7 +667,7 @@ export function Settings({
             <SettingsCard title="Block check (experimental)">
               <div className="system-toggle-row">
                 <label className="system-toggle-label" htmlFor="check-blocks-toggle">
-                  Check Cloudflare block
+                  Detect block pages
                 </label>
                 <Switch
                   id="check-blocks-toggle"
@@ -704,8 +676,8 @@ export function Settings({
                 />
               </div>
               <p className="settings-note">
-                Marks a site Blocked when Cloudflare or Akamai shows it a "you have been blocked" page,
-                often on a VPN. A service can override this in its Edit dialog.
+                Marks a site Blocked when Cloudflare or Akamai refuses your IP, often on a VPN. You can
+                change this for one service in its Edit dialog.
               </p>
             </SettingsCard>
 
@@ -751,6 +723,68 @@ export function Settings({
               </div>
             </SettingsCard>
 
+            {/* Config export/import: standalone, NOT governed by the Save button. Last, so the
+                actions that apply at once don't split the settings that wait for Save. */}
+            <SettingsCard title="Config">
+              <div className="config-actions">
+                <button
+                  type="button"
+                  className="config-action-btn"
+                  onClick={async () => {
+                    setConfigMsg(null);
+                    const path = await saveDialog({
+                      defaultPath: "qanary-config.json",
+                      filters: [{ name: "JSON", extensions: ["json"] }],
+                    });
+                    if (!path) return;
+                    try {
+                      await exportConfig(path);
+                      setConfigMsg({ text: "Config exported.", kind: "ok" });
+                    } catch (e) {
+                      setConfigMsg({ text: String(e), kind: "err" });
+                    }
+                  }}
+                >
+                  Export…
+                </button>
+                <button
+                  type="button"
+                  className="config-action-btn"
+                  onClick={async () => {
+                    setConfigMsg(null);
+                    const path = await openDialog({
+                      filters: [{ name: "JSON", extensions: ["json"] }],
+                      multiple: false,
+                    });
+                    if (!path) return;
+                    // Confirm before overwriting: import is a full, destructive replace.
+                    setPendingImport(path as string);
+                  }}
+                >
+                  Import…
+                </button>
+              </div>
+              <button
+                type="button"
+                className="config-action-btn reset-danger reset-btn"
+                onClick={() => setConfirmReset(true)}
+              >
+                <Icon name="reset" size={14} />
+                <span>Reset to defaults</span>
+              </button>
+              {configMsg && (
+                <span
+                  className={
+                    configMsg.kind === "err"
+                      ? "config-msg config-msg-err"
+                      : "config-msg config-msg-ok"
+                  }
+                >
+                  {configMsg.text}
+                </span>
+              )}
+            </SettingsCard>
+
             <div className="update-section">
               <div className="update-meta">
                 <span className="app-version">
@@ -761,7 +795,7 @@ export function Settings({
                   className="release-notes-link"
                   onClick={onShowReleaseNotes}
                 >
-                  Release notes
+                  What's new
                 </button>
               </div>
 
@@ -861,7 +895,7 @@ export function Settings({
                 onImport(path);
               }}
             >
-              Overwrite
+              Import and replace
             </button>
           </div>
         </Dialog>

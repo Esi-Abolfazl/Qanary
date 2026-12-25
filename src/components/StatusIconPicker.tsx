@@ -1,7 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "./Icon";
 import type { StatusIcon, TrayShape } from "../types";
 import { OrbIcon, OrbThumb, ORB_STYLE_LABEL } from "./orbIcons";
 import { Switch } from "./Switch";
+import { Segmented } from "./Segmented";
+import { arrowFocus, revealPopup } from "./useMenu";
 import { TrayIcon, TRAY_MOODS } from "./trayIcons";
 
 /** The menu bar's pictures, in the order the dropdown lists them. `same` follows the status icon.
@@ -80,12 +83,28 @@ export function StatusIconPicker({
       setHelpOpen(false);
       setMenuOpen(false);
     };
+    // Tabbed away: a popup left open would cover the control that now has the focus.
+    const root = rootRef.current!;
+    const out = (e: FocusEvent) => {
+      const to = e.relatedTarget;
+      if (!(to instanceof Node)) return;
+      if (!root.querySelector(".tray-dd-wrap")!.contains(to)) setMenuOpen(false);
+      if (!root.querySelector(".icon-pick-anchor")!.contains(to)) setHelpOpen(false);
+    };
     document.addEventListener("mousedown", away);
     document.addEventListener("keydown", esc, true);
+    root.addEventListener("focusout", out);
     return () => {
+      root.removeEventListener("focusout", out);
       document.removeEventListener("mousedown", away);
       document.removeEventListener("keydown", esc, true);
     };
+  }, [helpOpen, menuOpen]);
+
+  // A pop-up opens below the scroller's edge at the default window size.
+  const popRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (popRef.current) revealPopup(popRef.current);
   }, [helpOpen, menuOpen]);
 
   const effective = pictureOf(trayShape, statusIcon);
@@ -110,23 +129,20 @@ export function StatusIconPicker({
             ?
           </button>
         </span>
-        <div className="seg" role="radiogroup" aria-labelledby={`${uid}-icon`}>
-          {STYLES.map((icon) => (
-            <button
-              key={icon}
-              type="button"
-              role="radio"
-              aria-checked={statusIcon === icon}
-              className="seg-opt"
-              onClick={() => onStatusIcon(icon)}
-            >
+        <Segmented
+          labelledBy={`${uid}-icon`}
+          options={STYLES.map((icon) => [
+            icon,
+            <>
               <OrbThumb style={icon} />
               <span>{ORB_STYLE_LABEL[icon]}</span>
-            </button>
-          ))}
-        </div>
+            </>,
+          ] as const)}
+          value={statusIcon}
+          onChange={onStatusIcon}
+        />
         {helpOpen && (
-          <div className="icon-popover" role="dialog" aria-label="What each state looks like">
+          <div ref={popRef} className="icon-popover" role="dialog" aria-label="What each state looks like">
             <div className="icon-popover-title">What each {ORB_STYLE_LABEL[statusIcon]} state looks like</div>
             <div className="icon-states">
               {ORB_MOODS.map(({ mood, title }) => (
@@ -146,7 +162,10 @@ export function StatusIconPicker({
         <span className="icon-pick-label" id={`${uid}-tray`}>
           Menu bar
         </span>
-        <div className="tray-dd-wrap">
+        <div
+          className="tray-dd-wrap"
+          onKeyDown={(e) => menuOpen && arrowFocus(e.nativeEvent, e.currentTarget, ".tray-opt")}
+        >
           <button
             ref={triggerRef}
             type="button"
@@ -160,12 +179,13 @@ export function StatusIconPicker({
             }}
           >
             <Strip icon={effective} filled={trayFilled} size={20} />
+            <Icon name="chevronDown" size={14} />
           </button>
           <span id={`${uid}-cur`} className="sr-only">
             {selected.title}
           </span>
           {menuOpen && (
-            <div className="tray-menu" role="group" aria-labelledby={`${uid}-tray`}>
+            <div ref={popRef} className="tray-menu" role="group" aria-labelledby={`${uid}-tray`}>
               {CHOICES.map((c) => (
                 <button
                   key={c.shape}
@@ -190,7 +210,7 @@ export function StatusIconPicker({
 
       <div className="icon-pick-row">
         <label className="icon-pick-label" htmlFor={`${uid}-fill`}>
-          Filled menubar icons
+          Filled menu bar icons
         </label>
         <Switch id={`${uid}-fill`} checked={trayFilled} onChange={(filled) => onTray(trayShape, filled)} />
       </div>

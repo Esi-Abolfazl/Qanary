@@ -46,7 +46,7 @@ export function alertGap(
   if (!anyCritical)
     return {
       fix: "list",
-      text: "No list is critical, so you won't hear when a list goes down. Mark a list as critical in its Edit menu.",
+      text: "No list is critical, so you won't hear when a list goes down. Open a list's ⋯ menu, choose Edit list and turn on Critical.",
     };
   return null;
 }

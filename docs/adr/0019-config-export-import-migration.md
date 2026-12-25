@@ -1,6 +1,6 @@
 # 0019. Versioned config schema + JSON export/import via native file picker
 
-- **Status:** accepted; amended 2026-12-25 (a changed default without a schema step, import details)
+- **Status:** accepted; amended 2026-12-25 (a changed default without a schema step, import details, error texts)
 - **Date:** 2026-06-27
 - **Deciders:** Esi-Abolfazl
 
@@ -58,6 +58,8 @@ picked path via `store::save`.
 `import_config(app, path: String) -> Result<Config, String>`:
 - Reads and parses the file (parse error → `Err`).
 - Rejects `schema_version > CURRENT_SCHEMA` with an error ("made by a newer version").
+- *Amended 2026-12-25:* each error says what is wrong in plain words, and what to do next where there is something to
+  do. The system's own words follow in brackets.
 - Runs `store::migrate` on the parsed config.
 - Replaces `state.config`, saves to the real config path, `emit_checking`, `respawn_tasks`.
 - Returns the migrated `Config` (mirrors `reset_config`; does NOT use `mutate` because
@@ -93,7 +95,8 @@ alarm-red — success is intentionally not styled as an error).
 Import shows an open-file dialog (JSON filter); on a path being returned it does **not** import
 immediately. Because import is a full destructive replace, it first opens a second
 confirmation modal ("This will overwrite and clear your current setup… This cannot be undone")
-with Cancel / Overwrite (the Overwrite button styled as a destructive/danger action). Only on
+with Cancel / Overwrite (the Overwrite button styled as a destructive/danger action; *amended
+2026-12-25:* it now reads "Import and replace"). Only on
 confirm does it call `onImport(path)`, which App.tsx wires to
 `api.importConfig(path).then(() => window.location.reload())` — the same reload pattern used by
 "Reset to defaults".

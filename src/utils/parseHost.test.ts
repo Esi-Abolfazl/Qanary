@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { parseHost, splitHostPort } from "./parseHost";
+import hosts from "./hosts.json";
+import { isHost, parseHost, splitHostPort } from "./parseHost";
 
 describe("parseHost", () => {
   it("strips https scheme", () => {
@@ -92,5 +93,10 @@ describe("splitHostPort", () => {
   it("junk with a colon or nothing left → invalid", () => {
     expect(splitHostPort("google.com: google.com")).toBeNull();
     expect(splitHostPort("https://")).toBeNull();
+    expect(splitHostPort("a b")).toBeNull();
+    expect(splitHostPort("a b:80")).toBeNull();
+    // The same examples as `store::validate_endpoint`'s tests.
+    expect(hosts.valid.filter((h) => !isHost(h))).toEqual([]);
+    expect(hosts.invalid.filter(isHost)).toEqual([]);
   });
 });

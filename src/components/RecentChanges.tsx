@@ -59,6 +59,15 @@ export function RecentChanges({
   // `now` ticks every 10 s, so the newest entry can be ahead of it.
   const now = Math.max(ticking, entries[0]?.at ?? 0);
 
+  // Close mounts again after the question. No `autoFocus`: on open it would run before showModal,
+  // and the dialog would give the focus back to Close instead of to its opener.
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+  useLayoutEffect(() => {
+    if (asked.current && !confirming) closeRef.current?.focus();
+    asked.current = confirming;
+  }, [confirming]);
+
   // New entries land on top. Someone reading further down keeps their place.
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -68,7 +77,12 @@ export function RecentChanges({
   }, [entries]);
 
   return (
-    <Dialog className="modal-changelog modal-history" title="Recent changes" onClose={onClose}>
+    <Dialog
+      className="modal-changelog modal-history"
+      title="Recent changes"
+      // Escape at the question answers it, as Cancel does.
+      onClose={() => (confirming ? setConfirming(false) : onClose())}
+    >
       <p className="settings-note">Kept until you quit Qanary. Never saved to disk.</p>
       <div
         className="history-body"
@@ -83,7 +97,7 @@ export function RecentChanges({
         {entries.map((e, i) => {
           const day = formatDay(e.at, now);
           const name =
-            e.kind === "app" ? (e.to === "down" ? "You're offline" : "Back online") : e.name;
+            e.kind === "app" ? (e.to === "down" ? "You’re offline" : "Back online") : e.name;
           return (
             <Fragment key={e.id}>
               {(i === 0 || formatDay(entries[i - 1].at, now) !== day) && (
@@ -107,18 +121,18 @@ export function RecentChanges({
       {confirming ? (
         <div className="modal-actions" key="confirm">
           <span className="history-confirm">Clear all recent changes?</span>
+          <button type="button" className="modal-cancel" onClick={() => setConfirming(false)} autoFocus>
+            Cancel
+          </button>
           <button
             type="button"
-            className="config-action-btn reset-danger"
+            className="modal-save modal-danger"
             onClick={() => {
               onClear();
               setConfirming(false);
             }}
           >
             Clear changes
-          </button>
-          <button type="button" className="modal-cancel" onClick={() => setConfirming(false)} autoFocus>
-            Keep
           </button>
         </div>
       ) : (
@@ -132,7 +146,7 @@ export function RecentChanges({
               Clear
             </button>
           )}
-          <button type="button" className="modal-save" onClick={onClose} autoFocus data-autofocus>
+          <button ref={closeRef} type="button" className="modal-save" onClick={onClose} data-autofocus>
             Close
           </button>
         </div>

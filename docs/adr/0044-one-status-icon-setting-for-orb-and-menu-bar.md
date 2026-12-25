@@ -1,6 +1,6 @@
 # 0044. One status-icon setting for the orb and the menu bar
 
-- **Status:** accepted (supersedes ADR-0033's per-device `localStorage` choice and ADR-0034's four-look setting; amended: the menu bar may keep its own picture)
+- **Status:** accepted (supersedes ADR-0033's per-device `localStorage` choice and ADR-0034's four-look setting; amended: the menu bar may keep its own picture; amended 2026-12-25: Theme is a segmented row)
 - **Date:** 2026-10-03
 - **Deciders:** Esi-Abolfazl
 
@@ -30,10 +30,11 @@ menu bar's outline or filled look in another.
 - The picker lives in **Settings → Appearance**: *Status icon* (Rings | Pulse, each with a small
   live orb, and a **"?"** popover showing the five states of the chosen icon), *Menu bar* (a custom
   dropdown: **Same as app**, **Pulse**, **Rings**, each drawn with its five states) and a **Filled
-  menubar icons** switch. Picking a picture never changes the switch, and the reverse. The System
+  menu bar icons** switch. Picking a picture never changes the switch, and the reverse. The System
   card no longer has an icon picker.
 - The icon applies on **Save**, like the rest of the form, and Cancel discards it. Theme, in the
-  same card, still applies at once: it is per device and has no backend.
+  same card, still applies at once: it is per device and has no backend. *Amended 2026-12-25:* Theme is a segmented row
+  (System | Light | Dark) like Status icon, not a button that cycles, so all three choices show.
 - The tray keeps its four drawings. `tray::TrayStyle::of(icon, filled)` maps the two settings onto
   them, so `tray.rs` draws exactly what it drew before.
 

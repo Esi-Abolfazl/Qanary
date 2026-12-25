@@ -16,20 +16,19 @@ export function loadTheme(): ThemeMode {
 
 export function applyTheme(mode: ThemeMode): void {
   const root = document.documentElement;
+  // Every colour changes at once: a transition would leave old ink on the new background.
+  root.classList.add("theme-switch");
   if (mode === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", mode);
+  void getComputedStyle(root).color;
+  requestAnimationFrame(() => root.classList.remove("theme-switch"));
   localStorage.setItem(KEY, mode);
 }
 
-/** Cycle system → light → dark → system. */
-export function nextTheme(mode: ThemeMode): ThemeMode {
-  return mode === "system" ? "light" : mode === "light" ? "dark" : "system";
-}
-
-export function useTheme(): [ThemeMode, () => void] {
+export function useTheme(): [ThemeMode, (mode: ThemeMode) => void] {
   const [mode, setMode] = useState<ThemeMode>(loadTheme);
   useEffect(() => {
     applyTheme(mode);
   }, [mode]);
-  return [mode, () => setMode((m) => nextTheme(m))];
+  return [mode, setMode];
 }

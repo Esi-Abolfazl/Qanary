@@ -5,7 +5,7 @@ export const COLLAPSE_MS = 300;
 
 /** How long the hero ☰ drawer stays mounted to animate: its longest animation, the last
  *  action's staggered entrance (`.hero-drawer` in App.css). e2e 13 checks it covers them all. */
-export const DRAWER_MS = 485;
+export const DRAWER_MS = 290;
 
 /**
  * Keeps a collapsible body mounted while it animates, then unmounts it.

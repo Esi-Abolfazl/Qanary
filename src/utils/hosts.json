@@ -1,0 +1,4 @@
+{
+  "valid": ["google.com", "1.1.1.1", "*.api5.cursor.sh", "localhost", "my_host.lan", "भारत.example"],
+  "invalid": ["", "google.com: google.com", "x.com/status", "https://x.com", "x.com:443", "[::1]", "::1", "a..b", "*.", "a b"]
+}

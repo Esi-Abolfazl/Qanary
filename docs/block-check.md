@@ -10,10 +10,10 @@ blocked" page. The server is alive, so it read green, though you cannot use it.
 
 ## Turning it on
 
-**Settings › Block check (experimental) › Check Cloudflare block** turns it on for every service
+**Settings › Block check (experimental) › Detect block pages** turns it on for every service
 (`check_blocks` in `config.json`, default **off**; older configs load as off).
 
-Each service can override it: Add / Edit service dialog → **Check Cloudflare block (experimental)**,
+Each service can override it: Add / Edit service dialog → **Block check**,
 three choices. The **?** beside it explains the check in short.
 
 | Choice | Stored on the service | The service is checked when |

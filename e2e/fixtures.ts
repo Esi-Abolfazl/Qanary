@@ -97,6 +97,12 @@ type QanaryFixtures = {
 // --- Fixture implementation ---
 
 export const test = base.extend<QanaryFixtures>({
+  // Headless Chrome hides scrollbars; the app draws its own and pays for their room in padding.
+  launchOptions: [
+    async ({ launchOptions }, use) => use({ ...launchOptions, ignoreDefaultArgs: ["--hide-scrollbars"] }),
+    { scope: "worker" },
+  ],
+
   mockedPage: async ({ page }, use) => {
     const snap = SNAPSHOT;
     const cfg = CONFIG;

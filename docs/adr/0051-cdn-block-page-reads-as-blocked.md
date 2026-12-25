@@ -1,6 +1,6 @@
 # 0051. A CDN's block page (Cloudflare, Akamai) reads as Blocked: opt-in, asked once per IP
 
-- **Status:** accepted (2026-11-07, by the project owner); amended 2026-11-07 (1.1.1: a global switch with a per-service override); amended 2026-12-25 (system proxy)
+- **Status:** accepted (2026-11-07, by the project owner); amended 2026-11-07 (1.1.1: a global switch with a per-service override); amended 2026-12-25 (system proxy, labels)
 - **Date:** 2026-10-04
 - **Deciders:** Sajjad (proposed), Esi-Abolfazl (accepted)
 
@@ -22,7 +22,7 @@ How it works in practice, with tables: [block-check.md](../block-check.md).
   switch, but a user learns a site is behind Cloudflare only after it reads `Up` wrongly, so picking
   services one by one in advance did not work. Settings › Block check has one switch
   (`Config::check_blocks`, default off, older configs load as off). The Add / Edit service dialog has a
-  three-way "Check Cloudflare block (experimental)" control, Default / On / Off, with a "?" that explains
+  three-way "Block check" control, Default / On / Off, with a "?" that explains
   it, stored as `Service::check_block: Option<bool>` (`None` = Default, not written). `Config::checks_block`
   is the one place that resolves them. A 1.1.0 service saved with `check_block: true` loads as a forced
   On, so nothing it did changes.

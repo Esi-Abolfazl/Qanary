@@ -13,7 +13,7 @@ import { Settings } from "./components/Settings";
 import { ListModal } from "./components/ListModal";
 import { ServiceModal } from "./components/ServiceModal";
 import { ChangelogModal } from "./components/ChangelogModal";
-import { DeleteListDialog } from "./components/DeleteListDialog";
+import { DeleteListDialog, DeleteServiceDialog } from "./components/DeleteListDialog";
 import { RecentChanges } from "./components/RecentChanges";
 import { useNow } from "./components/useNow";
 import { checkForUpdate, downloadUpdate, installAndRelaunch, installUpdate } from "./update";
@@ -24,6 +24,7 @@ import { record, type History } from "./utils/history";
 import { outageSeenAt } from "./utils/outageText";
 import { isSettled, isUnreachable } from "./utils/status";
 import { mergeDelta } from "./utils/mergeDelta";
+import { VERTICAL_SCROLL, listCollision, reducedMotion, settleDrop, verticalOnly } from "./utils/motion";
 import { LIST_EDGE_PX, LIST_GAP_PX, LIST_MAX_PX, columnCount, toColumns } from "./utils/listColumns";
 import {
   DndContext,
@@ -95,6 +96,7 @@ type ModalState =
   | { kind: "addList" }
   | { kind: "editList"; id: string; name: string; icon: string; critical: boolean }
   | { kind: "deleteList"; list: ListStatus }
+  | { kind: "deleteService"; listId: string; service: ListStatus["services"][number] }
   | { kind: "addService"; listId: string; listName: string }
   | {
       kind: "editService";
@@ -120,20 +122,26 @@ export type GripProps = {
   sortStyle: React.CSSProperties;
   gripListeners: DraggableSyntheticListeners;
   gripAttributes: DraggableAttributes;
+  dragging: boolean;
 };
 
 function SortableListItem({
   list,
   ...rest
 }: Omit<React.ComponentProps<typeof ServiceList>, keyof GripProps> & { list: ListStatus }) {
-  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: list.id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: list.id,
+    transition: reducedMotion() ? null : undefined,
+  });
   const sortStyle: React.CSSProperties = {
     transform: CSS.Translate.toString(transform),
     transition,
+    zIndex: isDragging ? 2 : undefined,
   };
   return (
     <ServiceList
       {...rest}
+      dragging={isDragging}
       list={list}
       sortRef={setNodeRef}
       sortStyle={sortStyle}
@@ -177,9 +185,15 @@ function App() {
   const report = (err: unknown) => setNotice(String(err));
   // The last snapshot handed to the UI — the merge base for per-Service deltas.
   const prevSnapshotRef = useRef<Snapshot | null>(null);
+  // The list whose menu asked for Edit order: Done gives the focus back to it.
+  const orderFromRef = useRef<string | null>(null);
+  // Critical lists whose outage the shield already pulsed for. Kept here: lists remount.
+  const announcedDown = useRef(new Set<string>());
   // The ☰ drawer and the native ⇧⌘O share it: a second press ends ordering.
-  const toggleEditOrder = () =>
+  const toggleEditOrder = () => {
+    orderFromRef.current = null;
     setReorderMode((on) => !on && canEditOrder(prevSnapshotRef.current));
+  };
   // The last *settled* snapshot: what alerts are compared against. Unsettled snapshots are
   // displayed but never compared and never become the baseline: their `all_down: false` means
   // "not measured yet", not "recovered" (ADR-0029).
@@ -549,7 +563,7 @@ function App() {
     api.onMenuAction((action) => {
       if (modalRef.current || changelogRef.current) return;
       if (action === "edit-order") toggleEditOrder();
-      else setModal({ kind: action === "settings" ? "settings" : "addList" });
+      else setModal({ kind: action === "add-list" ? "addList" : action });
     }).then(keep);
     // Background interval: re-check every 6 h so long-running machines stay current.
     const intervalId = window.setInterval(backgroundUpdateCheck, UPDATE_CHECK_MS);
@@ -608,6 +622,20 @@ function App() {
   }
 
   const lists = snapshot?.lists ?? [];
+
+  // Switching mode remounts every list: put the keyboard focus back where the user was.
+  function editOrderFrom(listId: string) {
+    orderFromRef.current = listId;
+    flushSync(() => setReorderMode(true));
+    [...document.querySelectorAll<HTMLElement>("[data-list-grip]")]
+      .find((b) => b.dataset.listGrip === listId)
+      ?.focus();
+  }
+  function finishOrder() {
+    flushSync(() => setReorderMode(false));
+    const menus = [...document.querySelectorAll<HTMLElement>("[data-list-menu]")];
+    (menus.find((b) => b.dataset.listMenu === orderFromRef.current) ?? menus[0])?.focus({ preventScroll: true });
+  }
   // Edit order is one column: a straight vertical drag.
   const cols = reorderMode ? 1 : columnCount(windowWidth, lists.length);
 
@@ -621,7 +649,7 @@ function App() {
     }
   }
 
-  // Set once the last list is deleted: the "Add list" link takes the focus when it shows up.
+  // Set once the last list is deleted: the "Add list" button takes the focus when it shows up.
   const focusAddListRef = useRef(false);
 
   async function handleDeleteList(id: string) {
@@ -633,8 +661,47 @@ function App() {
     // The dialog gave the focus back to the deleted list's own button.
     const target = next
       ? [...document.querySelectorAll<HTMLElement>("[data-list-menu]")].find((b) => b.dataset.listMenu === next.id)
-      : document.querySelector<HTMLElement>(".loading .link-btn");
+      : document.querySelector<HTMLElement>(".loading .empty-add");
     target?.focus();
+  }
+
+  /** Picks the neighbour before the row is gone. Call the result once the delete succeeded. */
+  function focusAfterDelete(listId: string, serviceId: string) {
+    const services = lists.find((l) => l.id === listId)?.services ?? [];
+    const at = services.findIndex((s) => s.id === serviceId);
+    const next = (services[at + 1] ?? services[at - 1])?.id;
+    const find = (attr: string, id: string | undefined) =>
+      [...document.querySelectorAll(`[${attr}]`)].find((el) => el.getAttribute(attr) === id) as HTMLElement | undefined;
+    return () =>
+      (
+        find("data-service-menu", next) ??
+        find("data-list-menu", listId) ??
+        find("data-list-grip", listId) // Edit order has no list menu
+      )?.focus({ preventScroll: true });
+  }
+
+  function removeService(listId: string, serviceId: string) {
+    const refocus = focusAfterDelete(listId, serviceId);
+    return api.removeService(listId, serviceId).then((cfg) => {
+      setConfig(cfg);
+      refocus();
+    }, report);
+  }
+
+  // Retyping one host is easy; a group of them is worth a question first.
+  function handleRemoveService(listId: string, serviceId: string): Promise<unknown> {
+    const service = lists.find((l) => l.id === listId)?.services.find((s) => s.id === serviceId);
+    if (!service || service.endpoints.length <= 1) return removeService(listId, serviceId);
+    setModal({ kind: "deleteService", listId, service });
+    return Promise.resolve();
+  }
+
+  async function handleDeleteService(listId: string, serviceId: string) {
+    const refocus = focusAfterDelete(listId, serviceId);
+    setConfig(await api.removeService(listId, serviceId));
+    flushSync(() => setModal(null));
+    // The dialog gave the focus back to the deleted row's own button.
+    refocus();
   }
 
   async function handleSaveService(drafts: ServiceDraft[]) {
@@ -667,6 +734,7 @@ function App() {
   function handleListDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     const base = prevSnapshotRef.current;
+    settleDrop((event.activatorEvent.target as Element).closest(".list"));
     if (!over || active.id === over.id || !base) return;
     const oldIndex = base.lists.findIndex((l) => l.id === active.id);
     const newIndex = base.lists.findIndex((l) => l.id === over.id);
@@ -750,6 +818,7 @@ function App() {
             editingOrder={reorderMode}
           />
         }
+        paused={modal !== null || changelog !== null}
         updatePhase={updatePhase}
         downloadProgress={downloadProgress}
         onDownload={() => handleDownload().catch(reportUpdate)}
@@ -794,18 +863,25 @@ function App() {
           {/* ponytail: reorderMode gate — DndContext only rendered when needed; avoids
               useSortable being called outside a context (would throw). */}
           {reorderMode ? (
-            <DndContext sensors={sensors} onDragEnd={handleListDragEnd}>
+            <DndContext
+              sensors={sensors}
+              onDragEnd={handleListDragEnd}
+              collisionDetection={listCollision}
+              modifiers={[verticalOnly]}
+              autoScroll={VERTICAL_SCROLL}
+            >
               <SortableContext items={lists.map((l) => l.id)} strategy={verticalListSortingStrategy}>
                 {lists.map((list) => (
                   <SortableListItem
                     key={list.id}
                     list={list}
                     rowInfo={rowInfo}
+                    announcedDown={announcedDown.current}
                     reorderMode={true}
                     onReorderServices={handleReorderServices}
                     onToggleCollapse={handleToggleCollapse}
                     onEditOrder={() => setReorderMode(true)}
-                    onRemoveService={(lid, sid) => api.removeService(lid, sid).then(setConfig, report)}
+                    onRemoveService={handleRemoveService}
                     onDeleteList={(list) => setModal({ kind: "deleteList", list })}
                     onEditList={(id, name, icon, critical) =>
                       setModal({ kind: "editList", id, name, icon, critical })
@@ -830,11 +906,12 @@ function App() {
                 key={list.id}
                 list={list}
                 rowInfo={rowInfo}
+                announcedDown={announcedDown.current}
                 reorderMode={false}
                 onReorderServices={handleReorderServices}
                 onToggleCollapse={handleToggleCollapse}
-                onEditOrder={() => setReorderMode(true)}
-                onRemoveService={(lid, sid) => api.removeService(lid, sid).then(setConfig, report)}
+                onEditOrder={() => editOrderFrom(list.id)}
+                onRemoveService={handleRemoveService}
                 onDeleteList={(list) => setModal({ kind: "deleteList", list })}
                 onEditList={(id, name, icon, critical) =>
                   setModal({ kind: "editList", id, name, icon, critical })
@@ -857,9 +934,8 @@ function App() {
           {lists.length === 0 &&
             (config?.lists.length === 0 ? (
               <p className="loading">
-                No lists yet.{" "}
                 <button
-                  className="link-btn"
+                  className="empty-add"
                   autoFocus={focusAddListRef.current}
                   onClick={() => setModal({ kind: "addList" })}
                 >
@@ -867,13 +943,13 @@ function App() {
                 </button>
               </p>
             ) : (
-              <p className="loading">Starting first probe…</p>
+              <p className="loading">Starting the first check…</p>
             ))}
         </div>
       </div>
 
       {reorderMode && (
-        <button className="reorder-done-btn" onClick={() => setReorderMode(false)}>
+        <button className="reorder-done-btn" onClick={finishOrder}>
           Done
         </button>
       )}
@@ -906,6 +982,14 @@ function App() {
         <DeleteListDialog
           list={modal.list}
           onDelete={() => handleDeleteList(modal.list.id)}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal?.kind === "deleteService" && (
+        <DeleteServiceDialog
+          service={modal.service}
+          onDelete={() => handleDeleteService(modal.listId, modal.service.id)}
           onClose={() => setModal(null)}
         />
       )}
@@ -951,7 +1035,7 @@ function App() {
         }
       />
 
-      {/* After Settings: its "Release notes" opens this on top, and unsaved changes stay put. */}
+      {/* After Settings: its "What's new" opens this on top, and unsaved changes stay put. */}
       {changelog && (
         <ChangelogModal
           entries={changelog}

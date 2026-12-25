@@ -5,6 +5,28 @@ const MENU_HEIGHT = 134;
 /** The top of `.lists`, where its mask fades the content out. */
 const FADE_HEIGHT = 20;
 
+/** Arrow keys, Home and End move the focus among a menu's items. */
+export function arrowFocus(e: KeyboardEvent, wrap: HTMLElement, selector: string) {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+  const items = [...wrap.querySelectorAll<HTMLElement>(selector)];
+  if (items.length === 0) return;
+  e.preventDefault();
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const next =
+    e.key === "Home" ? 0
+    : e.key === "End" ? items.length - 1
+    : e.key === "ArrowDown" ? (at + 1) % items.length
+    : (at <= 0 ? items.length : at) - 1;
+  items[next].focus();
+}
+
+/** Scroll a just-opened popup into view once, at its final size: its entrance starts smaller. */
+export function revealPopup(pop: HTMLElement) {
+  pop.style.animation = "none";
+  pop.scrollIntoView?.({ block: "nearest" });
+  pop.style.animation = "";
+}
+
 /** The ⋯ menu of a list and the ⋮ menu of a service: open and close, and which way it opens. */
 export function useMenu() {
   const [open, setOpen] = useState(false);
@@ -17,27 +39,35 @@ export function useMenu() {
     function onMouseDown(e: MouseEvent) {
       if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
     }
+    const wrap = wrapRef.current;
+    // Tabbed away. WebKit gives no relatedTarget on a click, which onMouseDown handles.
+    function onFocusOut(e: FocusEvent) {
+      if (e.relatedTarget instanceof Node && !wrap?.contains(e.relatedTarget)) setOpen(false);
+    }
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      buttonRef.current?.focus();
+      if (e.key === "Escape") {
+        setOpen(false);
+        buttonRef.current?.focus();
+        return;
+      }
+      // Elsewhere on the page the arrows still scroll.
+      if (wrap?.contains(document.activeElement))
+        arrowFocus(e, wrap, ".list-dropdown-item:not(:disabled)");
     }
     document.addEventListener("mousedown", onMouseDown);
     document.addEventListener("keydown", onKeyDown);
+    wrap?.addEventListener("focusout", onFocusOut);
     return () => {
       document.removeEventListener("mousedown", onMouseDown);
       document.removeEventListener("keydown", onKeyDown);
+      wrap?.removeEventListener("focusout", onFocusOut);
     };
   }, [open]);
 
-  // In a low window neither side has room, and the opened menu can start below the edge. The second
-  // look is for the opening animation, which starts smaller than the menu.
+  // In a low window neither side has room, and the opened menu can start below the edge.
   useLayoutEffect(() => {
-    const menu = open && wrapRef.current?.querySelector(".list-dropdown");
-    if (!menu) return;
-    const reveal = () => menu.scrollIntoView?.({ block: "nearest" });
-    reveal();
-    menu.addEventListener("animationend", reveal, { once: true });
+    const menu = open && wrapRef.current?.querySelector<HTMLElement>(".list-dropdown");
+    if (menu) revealPopup(menu);
   }, [open]);
 
   function toggle() {

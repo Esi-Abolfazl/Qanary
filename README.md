@@ -27,10 +27,10 @@ Seeded defaults: **Global** list is critical (red alarm), **Iran** list is non-c
 - **Drag-and-drop reordering** — rearrange lists, the services within them, and the IP provider by dragging.
 - Add your own services and lists. Config persisted as local JSON.
 - A **status orb** at the top shows the overall state. Pick **Rings** or **Pulse** for it in **Settings**.
-- Lives in the **menu bar** with an icon that shows the current status. It follows the orb's style or keeps its own, outline or filled, and its menu shows how each list is doing.
+- Lives in the **menu bar** with an icon that shows the current status. It follows the orb's style or keeps its own, outline or filled, and its right-click menu shows how each list is doing, which services fail and your IP.
 - **Check one thing now**: click a service or a list name to re-check just that one.
 - Lists sit **side by side** when the window is wide enough.
-- **Mac shortcuts**: ⌘N new list, ⇧⌘O edit order, ⌘, Settings, ⌘R refresh.
+- **Mac shortcuts**: ⌘N add list, ⇧⌘O edit order, ⌘, Settings, ⌘R refresh.
 - Native **desktop notifications** on critical-list status transitions — fully down, recovery, fully blocked, and total loss of connectivity (with optional sound, at your chosen volume). One alert per check round, at the worst thing found.
 - **Recent changes**, in the ☰ menu: what went down or came back since you opened Qanary. It is kept in memory only, never saved.
 - **Launch at login** and **Hide Dock icon** (macOS) for menu-bar-only operation — both in **Settings**.
@@ -40,7 +40,7 @@ Seeded defaults: **Global** list is critical (red alarm), **Iran** list is non-c
 
 Each list has a **Critical** toggle (in the add / edit modal). When on, that list going fully down raises a red alarm. When off, it only warns orange.
 
-To edit a list: tap `⋯` next to the list name → **Edit**.
+To edit a list: tap `⋯` next to the list name → **Edit list**.
 
 ## Notifications
 

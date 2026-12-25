@@ -19,17 +19,23 @@ import type { EndpointDraft } from "../types";
  *  Runs parseHost first to strip markdown/scheme/www, then drops any path/query/fragment
  *  (an endpoint is host + port only) and splits a trailing `:port`.
  *  Returns null for what it can't read: an out-of-range port, IPv6 (not supported by the probe
- *  yet), or leftovers with a stray colon. Whether the host itself is valid is the backend's
- *  call (`store::validate_endpoint`) — this only parses shape. */
+ *  yet), or a host the backend would refuse, so the error lands on the field. */
 export function splitHostPort(raw: string): EndpointDraft | null {
   const cleaned = parseHost(raw).replace(/[/?#].*$/, "");
   const m = cleaned.match(/^([^:[\]]+):(\d+)$/);
   if (m) {
     const port = Number(m[2]);
-    return port >= 1 && port <= 65535 ? { host: m[1], port } : null;
+    return port >= 1 && port <= 65535 && isHost(m[1]) ? { host: m[1], port } : null;
   }
-  if (!cleaned || /[:[\]]/.test(cleaned)) return null;
-  return { host: cleaned };
+  return isHost(cleaned) ? { host: cleaned } : null;
+}
+
+/** The same rule as `store::validate_endpoint`; both are tested on `hosts.json`. */
+export function isHost(host: string): boolean {
+  return host
+    .replace(/^\*\./, "")
+    .split(".")
+    .every((label) => /^[\p{Alphabetic}\p{N}_-]+$/u.test(label));
 }
 
 export function parseHost(raw: string): string {

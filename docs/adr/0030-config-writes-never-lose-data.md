@@ -1,6 +1,6 @@
 # 0030. Config writes never lose data
 
-- **Status:** accepted; amended 2026-12-25 (repeated ids)
+- **Status:** accepted; amended 2026-12-25 (repeated ids, host rule in the window)
 - **Date:** 2026-09-24
 - **Deciders:**
 
@@ -39,6 +39,8 @@ as (1) in a quieter form: it loaded, and the next save stripped whatever the new
 - **One host rule.** `store::validate_endpoint` (DNS name, IPv4, or `*.` wildcard; port ≠ 0) is the
   only definition of a valid endpoint. `add_services`/`update_service` call it on input;
   `store::validate` (unique ids, ≥1 endpoint per service, valid endpoints) gates `import_config`.
+  *Amended 2026-12-25:* the window mirrors the host part (`isHost` in `src/utils/parseHost.ts`), so an error
+  lands on the field before a save. The backend still decides. Both are tested on `src/utils/hosts.json`.
 - **Load stays tolerant of semantic problems.** A loaded file with a malformed host is kept as-is
   (that service probes Down and can be edited). Quarantining a whole config over one bad host —
   including hosts the A01 edit bug already wrote — would cost more than it protects.

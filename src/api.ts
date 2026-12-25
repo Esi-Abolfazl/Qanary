@@ -134,7 +134,7 @@ export const takeNewChangelog = () =>
   invoke<ChangelogEntry[]>("take_new_changelog");
 
 /**
- * Returns all CHANGELOG entries (newest-first) for the manual "Release notes"
+ * Returns all CHANGELOG entries (newest-first) for the manual "What's new"
  * button in Settings. Does not touch last_changelog_version.
  */
 export const getChangelog = () =>
@@ -145,7 +145,7 @@ export const onStatusUpdate = (cb: (s: Snapshot) => void): Promise<UnlistenFn> =
   listen<Snapshot>("status-update", (event) => cb(event.payload));
 
 /** What the native app menu asks for (`app_menu.rs`). */
-export type MenuAction = "settings" | "add-list" | "edit-order";
+export type MenuAction = "settings" | "add-list" | "edit-order" | "history";
 
 /** Subscribe to native app-menu clicks. Returns a promise of the unlisten fn. */
 export const onMenuAction = (cb: (a: MenuAction) => void): Promise<UnlistenFn> =>

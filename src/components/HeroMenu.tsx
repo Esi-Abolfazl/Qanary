@@ -35,11 +35,17 @@ export function HeroMenu({
       setOpen(false);
       if (wrapRef.current?.contains(document.activeElement)) toggleRef.current?.focus();
     }
+    const wrap = wrapRef.current;
+    function onFocusOut(e: FocusEvent) {
+      if (e.relatedTarget instanceof Node && !wrap?.contains(e.relatedTarget)) setOpen(false);
+    }
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
+    wrap?.addEventListener("focusout", onFocusOut);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
+      wrap?.removeEventListener("focusout", onFocusOut);
     };
   }, [open]);
 

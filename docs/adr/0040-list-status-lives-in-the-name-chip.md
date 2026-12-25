@@ -1,6 +1,6 @@
 # 0040. A list's status lives in its name chip; row labels are plain text
 
-- **Status:** accepted (supersedes the Critical badge and boxed labels of ADR-0032)
+- **Status:** accepted (supersedes the Critical badge and boxed labels of ADR-0032); amended 2026-12-25 (checking, pulse length)
 - **Date:** 2026-10-02
 - **Deciders:** Esi-Abolfazl
 
@@ -20,6 +20,8 @@ Yellow means warn and red means down in this app, so neither can mark "Critical,
   the list is healthy: watched, and OK.
 - **A Critical list fully down** — the whole chip turns solid red and pulses, the shield gains a "!"
   (`.list-name-alarm`). The separate pill is gone.
+  *Amended 2026-12-25:* the pulse runs three times, then rests; the red stays.
+- *Amended 2026-12-25:* **While every service is being checked**, the shield is gray: nothing is known yet.
 - **Any other list fully down** — the chip takes a soft red tint and a thin, slow ring
   (`.list-name-down`): seen, but lower priority.
 - **Row labels** — **Blocked**, **Down** and **TCP only** are thin text in their status colors, no

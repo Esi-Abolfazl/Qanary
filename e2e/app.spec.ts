@@ -138,6 +138,10 @@ test("6 — a list reorder survives the next service-update", async ({
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(to.x + to.width / 2, to.y - 10, { steps: 12 });
+  // A drag to the side neither overflows nor scrolls the view.
+  await page.mouse.move(page.viewportSize()!.width - 2, to.y - 10, { steps: 6 });
+  await page.waitForTimeout(400);
+  expect(await page.locator(".lists").evaluate((el) => [el.scrollLeft, el.scrollWidth - el.clientWidth])).toEqual([0, 0]);
   await page.mouse.up();
   await expect(names).toHaveText(["Intranet", "Internet"]);
   await expect.poll(() => getInvokedCmds()).toContain("reorder_lists");
@@ -576,28 +580,48 @@ test("13 — the ☰ drawer grows out to its left, names an action on hover, and
   const drawer = page.getByRole("group", { name: "App actions" });
   await expect(drawer).toHaveCount(0);
 
-  // A frozen clock holds each animation phase (useCollapsible ends it with a timer), so a slow
-  // run can't miss the frames. data-anim lands one render after aria-expanded.
+  // A paused clock holds each phase (useCollapsible ends it with a timer), so a slow run can't
+  // miss it.
   await page.clock.install();
-  await menu.click();
+  await page.clock.pauseAt(Date.now() + 1000);
+  // Read in the page as the drawer appears: it animates in rather than appearing whole.
+  const opening = await menu.evaluate(
+    (btn) =>
+      new Promise<{ width: string; moving: number }>((resolve) => {
+        new MutationObserver((_, observer) => {
+          const d = btn.parentElement!.querySelector(".hero-drawer");
+          if (!d) return;
+          observer.disconnect();
+          const all = d.getAnimations({ subtree: true }) as CSSTransition[];
+          const grow = all.find((a) => a.transitionProperty === "width")!;
+          resolve({
+            width: String((grow.effect as KeyframeEffect).getKeyframes()[0].width),
+            moving: all.filter((a) => a.transitionProperty === "translate").length,
+          });
+        }).observe(btn.parentElement!, { childList: true });
+        (btn as HTMLButtonElement).click();
+      }),
+  );
+  // The capsule starts at the ☰'s size, and each of the four actions travels.
+  expect(opening).toEqual({ width: "32px", moving: 4 });
   await expect(menu).toHaveAttribute("aria-expanded", "true");
   await expect(drawer).toHaveAttribute("data-anim", "open");
-  // It animates in rather than appearing: the capsule starts at the ☰'s size.
-  expect(await drawer.evaluate((d) => getComputedStyle(d, "::before").animationName)).toBe("hero-drawer-grow");
-  // The drawer stays mounted for DRAWER_MS: every animation in it, delay included, must fit.
-  const longestMs = async () => {
-    const ends = await drawer.evaluate((d) =>
-      d
-        .getAnimations({ subtree: true })
-        .filter((a) => a instanceof CSSAnimation) // a hover transition may be cut off by the unmount
-        .map((a) => {
-          const t = a.effect!.getComputedTiming();
-          return Number(t.delay) + Number(t.activeDuration);
+  // The drawer stays mounted for DRAWER_MS: every transition in it, delay included, must fit.
+  const longestMs = () =>
+    drawer.evaluate((d) => {
+      const ms = (list: string) => list.split(",").map((v) => parseFloat(v) * 1000);
+      const styles = [
+        getComputedStyle(d, "::before"),
+        ...[...d.querySelectorAll(".hero-drawer-btn")].map((b) => getComputedStyle(b)),
+      ];
+      return Math.max(
+        ...styles.flatMap((cs) => {
+          const duration = ms(cs.transitionDuration);
+          const delay = ms(cs.transitionDelay);
+          return duration.map((v, i) => v + delay[i % delay.length]);
         }),
-    );
-    expect(ends.length, "the capsule and the three actions animate").toBeGreaterThanOrEqual(4);
-    return Math.max(...ends);
-  };
+      );
+    });
   expect(await longestMs()).toBeLessThanOrEqual(DRAWER_MS);
 
   // The ☰ has become Lucide's chevron-right (m9 18 6-6-6-6), pointing the way the drawer closes.
@@ -642,10 +666,10 @@ test("13 — the ☰ drawer grows out to its left, names an action on hover, and
   // It slides shut into the ☰ rather than fading where it stands: each action travels right.
   const closing = () =>
     drawer.evaluate((d) => ({
-      capsule: getComputedStyle(d, "::before").animationName,
-      action: getComputedStyle(d.querySelector(".hero-drawer-btn")!).animationName,
+      capsule: getComputedStyle(d, "::before").width,
+      action: getComputedStyle(d.querySelector(".hero-drawer-btn")!).translate,
     }));
-  await expect.poll(closing).toEqual({ capsule: "hero-drawer-shrink", action: "hero-item-out" });
+  await expect.poll(closing).toEqual({ capsule: "32px", action: "32px" });
   expect(await longestMs()).toBeLessThanOrEqual(DRAWER_MS);
   await page.clock.runFor(DRAWER_MS + 60);
   await expect(drawer).toHaveCount(0);

@@ -3,6 +3,7 @@ import type { ChangelogEntry } from "../api";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
+import { useCollapsible } from "./useCollapsible";
 
 /**
  * Render the small Markdown subset our CHANGELOG uses: `###` headings, `-`/`*` lists,
@@ -112,20 +113,25 @@ function VersionCard({
   open: boolean;
   onToggle: () => void;
 }) {
+  const { mounted, anim } = useCollapsible(open);
   return (
     <div className="cl-version">
-      <button className={`cl-version-head${open ? " cl-version-head--open" : ""}`} onClick={onToggle}>
+      <button className={`cl-version-head${open ? " cl-version-head--open" : ""}`} onClick={onToggle} aria-expanded={open}>
         <span className="cl-version-name">v{entry.version}</span>
         <span className="cl-version-head-right">
           {entry.isPrevious && <span className="cl-version-prev">Your previous version</span>}
-          <Icon name={open ? "chevronUp" : "chevronDown"} size={16} />
+          <Icon name="chevronDown" size={16} />
         </span>
       </button>
-      {open && (
-        <div className="cl-version-body">
-          {entry.body.trim()
-            ? renderMarkdown(entry.body)
-            : <p className="cl-p">No release notes provided.</p>}
+      {mounted && (
+        <div className="collapsible" data-anim={anim}>
+          <div className="collapsible-in">
+            <div className="cl-version-body">
+              {entry.body.trim()
+                ? renderMarkdown(entry.body)
+                : <p className="cl-p">No release notes provided.</p>}
+            </div>
+          </div>
         </div>
       )}
     </div>

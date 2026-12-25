@@ -24,7 +24,7 @@ which v0.6.5 didn't have, takes the gray (ADR-0043).
 |---|---|---|---|---|
 | ok | Severity green | `--mood-ok` | 3 solid | pop + ripple on arrival |
 | warn | Severity yellow (a non-critical List is `all_down`) | `--mood-warn` | 2 faded + "!" | pop + ripple |
-| alarm | Severity red (a critical List is `all_down`) | `--mood-alarm` | 3 dashed | shake on arrival, logo blinks |
+| alarm | Severity red (a critical List is `all_down`) | `--mood-alarm` | 3 dashed | shake on arrival (not again on a refresh of the same outage); the logo blinks three times, then rests |
 | offline | `cut_off` (nothing reachable at all) | `--mood-offline` (gray) | Wi-Fi with a "!": 3 bold solid arcs, the Wi-Fi's dot is the "!"'s dot, a soft shadow cut around the "!" | shake on arrival; orb can't be clicked |
 | busy | any service still `checking` | `--mood-busy` (yellow) | 3 solid, rippling outward | ripples until done |
 | idle | no lists / no services | `--state-checking` | 3 solid | — |
@@ -68,7 +68,7 @@ SVG for the picker ([`trayIcons.tsx`](../src/components/trayIcons.tsx)). The pic
 plate (Filled, `tray_filled`): a circle for Rings, a rounded square for Pulse. **Settings → Appearance → Menu bar** is a dropdown of three
 pictures ([ADR-0044](adr/0044-one-status-icon-setting-for-orb-and-menu-bar.md)): **Same as app** (follows the
 orb's picture), **Pulse** and **Rings** (their own picture whatever the orb shows; `tray_shape`), with a
-**Filled menubar icons** switch under it that turns the filled look on or off for whichever picture is chosen. It
+**Filled menu bar icons** switch under it that turns the filled look on or off for whichever picture is chosen. It
 shows what the orb shows, in the orb's `--mood-*` colors (a Rust test checks them against
 `tokens.css`). Every look has five states:
 
@@ -88,9 +88,11 @@ straight on the menu bar, or on the picker's card, rings at half strength read a
 
 The icon is 44 px (macOS shows it 18 pt tall). Stored as `status_icon` + `tray_shape` + `tray_filled` in the config, not per device.
 
-The right-click menu lists every list first — a coloured dot and `name · 4/5` / `All unreachable`,
-same wording and dot colours as above — then Show / Hide, Refresh now, Quit
-([ADR-0035](adr/0035-tray-menu-shows-each-list.md)). Clicking a list row shows the window.
+The right-click menu ([`tray_menu.rs`](../src-tauri/src/tray_menu.rs),
+[ADR-0035](adr/0035-tray-menu-shows-each-list.md)) starts with the hero's headline. Then comes a row per list: a
+coloured dot and `name · 4/5`, the names of one or two services that are out, `All blocked` or `All unreachable`.
+The WAN IP follows, then Open Qanary, Refresh Now, Settings… and Quit Qanary. The dots use the colors above;
+orange also marks a list with a failing host. Clicking any of the top rows opens the window.
 
 ## The one important decision: yellow → amber
 
@@ -214,6 +216,10 @@ chrome is white-alpha, light chrome is ink-alpha):
 | Keyboard focus | `--focus-color`, `--focus-ring` (`-soft` for a field) | a 2px ring after a 2px gap: brand yellow in dark, dark amber `#4a3800` in light, where yellow is 1.2:1 on a card. At least 3:1 on the cards, the window and the orb's glow |
 | A state or brand tint | `--tint-1/2/3` (10 / 18 / 24%), `--ring` (40%), `--glow` (55%) | in `color-mix(in srgb, <colour> var(--tint-2), transparent)` |
 
+Every scroller has one slim 8px bar (`::-webkit-scrollbar`), also on a Mac that shows full scroll bars. `.lists`
+and the dialogs' scrollers always keep its room inside their side padding, so a card's right edge is the same
+with and without overflow.
+
 State colours (`--state-*`, `--mood-*`) and the brand never change with the theme. New UI takes one of
 these instead of writing a new `rgba()`; the few raw values left are art (the orb, the logo, the page
 glow) and white text on a coloured fill.
@@ -222,8 +228,8 @@ glow) and white text on a coloured fill.
 
 OS-follow is free: `color-scheme: light dark` on `:root` makes every `light-dark()`
 token pick the system theme with **zero JavaScript**. Manual override sets `data-theme`
-on the document element via the [`useTheme`](../src/theme.ts) hook (cycles system →
-light → dark, persisted in `localStorage`). The control lives in **Settings → Appearance**.
+on the document element via the [`useTheme`](../src/theme.ts) hook (system, light or
+dark, persisted in `localStorage`). The control is a segmented row in **Settings → Appearance**.
 
 ## Component inventory (shipped)
 
@@ -235,12 +241,12 @@ beak (constant amber `#f2792b`) and the status-orb and button gradients.
 | **Canary** | [`Canary.tsx`](../src/components/Canary.tsx) | The brandmark SVG bird. The **eye is the live status light** — `currentColor` = `--sev`, so it cross-fades with the mood. |
 | **StatusHero** | [`StatusHero.tsx`](../src/components/StatusHero.tsx) | Logo, then the ☰ (`HeroMenu`, `.hero-btn`), which grows a glass drawer to its left with Add list, Edit order, Settings and Recent changes, each named in a tip on hover; headline, subtitle, IP chip and update button on the left (the chip shortens an IPv6 address the standard way, then wraps it and never cuts it; before the first lookup it reads "IP not known yet"); the **orb** (`StatusOrb`) on the right. The orb is the refresh button: its icon (Rings or Pulse) carries the mood, hover shows a refresh arrow (`OrbRefresh`, drawn in the orb icons' frame and stroke at 0.85 opacity: on Rings a circle that spins in, on Pulse the same arrow round the orb's rounded square that slides clockwise along it into place, since a spinning square reads as crooked; e2e 8g), busy pulses. The soft glow is a child of the orb wrapper. |
 | **orbIcons** | [`orbIcons.tsx`](../src/components/orbIcons.tsx) | `ORB_ICON[style][mood]`, `OrbIcon`, `OrbRefresh` (the hover arrow) and `OrbThumb` (the live sample in Settings). |
-| **ServiceList** | [`ServiceList.tsx`](../src/components/ServiceList.tsx) | The list card. Gray name chip (a green shield inside it marks a healthy Critical list). Fully down, the chip takes a soft red tint with a thin, slowly breathing ring; a Critical list's turns solid red and pulses instead · `n/m` (services not down, blocked ones counted; only the total while every service is still checking) or **All unreachable** · add · ⋯ menu · collapse chevron. Rows animate open/closed ([`useCollapsible`](../src/components/useCollapsible.ts)). Drives drag reordering of its services (inner `DndContext`). |
-| **ServiceRow** | [`ServiceRow.tsx`](../src/components/ServiceRow.tsx) | Favicon tile with letter fallback and a corner status dot · name + host · latency · **Blocked**/**Down**/*TCP only* as plain text in their state color (same weight as the latency), with how long it has failed and the reason, worded the same as in an open group ("Blocked by Cloudflare", "Down, timed out"; [`reading.ts`](../src/utils/reading.ts)). The name keeps its room: the reason shows only on a full-width (480px) card and is in the tooltip otherwise, and the host gives way next. A port other than 443 is shown after the host. For a service with **Check Cloudflare block (experimental)** on (Add / Edit service dialog, with a "?" that explains it), a host that answers with a Cloudflare or Akamai block page reads **Blocked**, and the row names the CDN ([ADR-0051](adr/0051-cdn-block-page-reads-as-blocked.md)). Multi-endpoint rows show `7 ● · 4 ●` and expand on a click anywhere on the row. ⋮ menu, with "Tell me when it's back" on a failing service (a bell marks the row); a grip replaces the tile in reorder mode. |
+| **ServiceList** | [`ServiceList.tsx`](../src/components/ServiceList.tsx) | The list card. Gray name chip (a green shield inside it marks a healthy Critical list). Fully down, the chip takes a soft red tint with a thin, slowly breathing ring; a Critical list's turns solid red and pulses three times instead; the shield is gray while the list is being checked or is empty · `n/m` (services you can reach: one is out when all its hosts are blocked or down; stronger text when not full; only the total while every service is still checking), **All blocked** or **All unreachable** · add · ⋯ menu · collapse chevron. Rows animate open/closed ([`useCollapsible`](../src/components/useCollapsible.ts)). Drives drag reordering of its services (inner `DndContext`). |
+| **ServiceRow** | [`ServiceRow.tsx`](../src/components/ServiceRow.tsx) | Favicon tile with letter fallback and a corner status dot · name + host · latency · **Blocked**/**Down**/*TCP only* as plain text in their state color (same weight as the latency), with how long it has failed and the reason, worded the same as in an open group ("Blocked by Cloudflare", "Down, timed out"; [`reading.ts`](../src/utils/reading.ts)). The name keeps its room: the reason shows only on a full-width (480px) card and is in the tooltip otherwise, and the host gives way next. A port other than 443 is shown after the host. For a service with **Block check** on (Add / Edit service dialog, with a "?" that explains it), a host that answers with a Cloudflare or Akamai block page reads **Blocked**, and the row names the CDN ([ADR-0051](adr/0051-cdn-block-page-reads-as-blocked.md)). Multi-endpoint rows show `7 ● · 4 ●` and expand on a click anywhere on the row. ⋮ menu, with "Tell me when it's back" on a failing service (a bell marks the row); a grip replaces the tile in reorder mode. |
 | **Icon** | [`Icon.tsx`](../src/components/Icon.tsx) | Inline SVG icon set (`strokeWidth` prop). |
-| **Settings / ListModal / ServiceModal** | resp. files | Glass dialogs. Settings groups are glass cards with small-caps headings; toggles are switches (the alert checkboxes are real checkboxes drawn as switches). The **volume slider is the original native range input**, deliberately kept. Settings starts with the Alerts card. Only the cards scroll: the title and the Cancel / Save row stay in view. A warning about alerts that can't reach the user sits directly under the switches, so they never move. Theme, the status icon (Rings / Pulse as a segmented row, a "?" that shows what each state looks like, and the menu bar's dropdown) and Reset to defaults (confirmed in its own dialog, which says what is lost) live here. A field error sits right under its field, which gets a red edge and the focus. The service dialog's block-check override (Default / On / Off) reuses that segmented row, sized by its labels (`.seg-block`). |
-| **Dialog** | [`Dialog.tsx`](../src/components/Dialog.tsx) | The shell of every dialog: a native modal `<dialog>`. Focus stays inside, Escape closes it, focus returns to the opener, and nothing closes it while it saves. A new dialog uses it. |
-| **DeleteListDialog** | [`DeleteListDialog.tsx`](../src/components/DeleteListDialog.tsx) | Confirms a list delete. Cancel has the first focus. |
+| **Settings / ListModal / ServiceModal** | resp. files | Glass dialogs. Settings groups are glass cards with small-caps headings; toggles are switches (the alert checkboxes are real checkboxes drawn as switches). The **volume slider is the original native range input**, deliberately kept. Settings starts with the Alerts card and ends with the Config card. Only the cards scroll: the title and the Cancel / Save row stay in view. A warning about alerts that can't reach the user sits directly under the switches, so they never move; the one about a muted volume sits under the slider. Theme, the status icon (Rings / Pulse as a segmented row ([`Segmented.tsx`](../src/components/Segmented.tsx): one Tab stop, the arrow keys pick), a "?" that shows what each state looks like, and the menu bar's dropdown) and Reset to defaults (confirmed in its own dialog, which says what is lost) live here. A field error sits right under its field, which gets a red edge and the focus. The service dialog's block-check override (Default / On / Off) reuses that segmented row, sized by its labels (`.seg-block`). |
+| **Dialog** | [`Dialog.tsx`](../src/components/Dialog.tsx) | The shell of every dialog: a native modal `<dialog>`. Focus stays inside, Escape closes it, focus returns to the opener, and nothing closes it while it saves. The overlay fades in over 0.16 s while the sheet rises 8px; closing is instant, and the page's looping animations pause while a dialog is open. A new dialog uses it. |
+| **DeleteListDialog** | [`DeleteListDialog.tsx`](../src/components/DeleteListDialog.tsx) | Confirms deleting a list, or a service with more than one host. Cancel has the first focus. |
 | **RecentChanges** | [`RecentChanges.tsx`](../src/components/RecentChanges.tsx) | What dropped or came back since launch, newest first ([ADR-0055](adr/0055-recent-changes-stay-in-memory.md)). |
 | **ChangelogModal** | [`ChangelogModal.tsx`](../src/components/ChangelogModal.tsx) | Renders bundled CHANGELOG on update. |
 | **Switch** | [`Switch.tsx`](../src/components/Switch.tsx) | Toggle primitive. |
@@ -272,6 +278,8 @@ Everything respects `prefers-reduced-motion`. The vocabulary is small:
 - **Pulse** (`pulse-ring` / `pulse-icon`): the "look at me" motion, shared by a down Critical list's name chip and
   a ready update button.
 - **Collapse**: one 300ms grid-rows tween plus a calm 200ms chevron rotation. No spring.
+- **Drop** (`settleDrop` in [`motion.ts`](../src/utils/motion.ts)): a dropped card or row, and each one it moved,
+  glides into its slot in 180ms. A drag moves up and down only.
 
 ### Optional density add-ons (deferred)
 
@@ -298,8 +306,8 @@ added if a denser view is wanted. Sparklines and uptime% are **not**: they need 
 ```
 
 Add list, Edit order, Settings and Recent changes are in the hero's ☰ drawer; Edit order is also in each
-list's ⋯ menu. On macOS the app menu has the first three too (File › New list ⌘N, File › Edit order ⇧⌘O,
-Qanary › Settings… ⌘,; a second ⇧⌘O ends ordering), plus View › Refresh now ⌘R for the orb
+list's ⋯ menu. On macOS the app menu has the first three too (File › Add List… ⌘N, File › Edit Order ⇧⌘O,
+Qanary › Settings… ⌘,; a second ⇧⌘O ends ordering), plus View › Refresh Now ⌘R for the orb and View › Recent Changes
 ([ADR-0045](adr/0045-add-list-in-the-hero-and-a-native-app-menu.md),
 [ADR-0047](adr/0047-hero-actions-in-a-menu-drawer-and-refresh-in-the-app-menu.md)).
 
@@ -312,14 +320,14 @@ collapse chevron there, so long lists can be folded to move them. The numbers li
 [`utils/listColumns.ts`](../src/utils/listColumns.ts); App.tsx hands them to the CSS as custom
 properties. The header's narrow layout keys off the card's own width (a container query).
 
-When a list is fully down its count becomes **All unreachable**, its name chip tints red with a
-slow, faint ring (a Critical list's turns solid red and pulses, shield included), and the rows show **Down**.
+When a list is fully down its count becomes **All unreachable** (**All blocked** when nothing in it is down, only blocked), its name chip tints red with a
+slow, faint ring (a Critical list's turns solid red and pulses, shield included), and the rows show **Down** or **Blocked**.
 
 ## Scales down (widget / tray)
 
 Personality lives in color + the single Canary mark, not in layout, so it survives shrinking:
 
-- **Tray** — shipped ([ADR-0008](adr/0008-tray-icon-runtime-severity-light.md)). The menubar icon
+- **Tray** — shipped ([ADR-0008](adr/0008-tray-icon-runtime-severity-light.md)). The menu bar icon
   carries the severity light, rendered at runtime from the same Severity the hero uses, in the orb's
   `--mood-*` colors, with the Offline state (cut-off) too. Its look is picked in **Settings →
   Appearance** ([ADR-0044](adr/0044-one-status-icon-setting-for-orb-and-menu-bar.md)); see below.

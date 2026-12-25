@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EndpointStatus, ServiceState, ServiceStatus } from "../types";
 import { Icon } from "./Icon";
 import { useCollapsible } from "./useCollapsible";
 import { useMenu } from "./useMenu";
 import { averageLatency, averageLatencyTitle } from "../utils/averageLatency";
 import type { FailingSince } from "../utils/history";
-import { failingFor, failureText, readingTitle, reasonSuffix } from "../utils/reading";
+import { failingFor, failureText, hostPort, readingTitle, reasonSuffix } from "../utils/reading";
 import { isFailing, isUnreachable } from "../utils/status";
 import { checkedText } from "../utils/time";
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
@@ -117,7 +117,9 @@ export function ServiceRow({
   sortStyle,
   gripListeners,
   gripAttributes,
+  dragging,
 }: {
+  dragging?: boolean;
   status: ServiceStatus;
   info: RowInfo;
   onRemove: () => Promise<unknown>;
@@ -132,6 +134,8 @@ export function ServiceRow({
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const menu = useMenu();
+  // Whether the open ⋮ menu has "Tell me": fixed on opening, so Delete never moves under the pointer.
+  const showTell = useRef(false);
   const { mounted: endpointsMounted, anim: endpointsAnim } = useCollapsible(expanded);
 
   const multiEndpoint = status.endpoints.length > 1;
@@ -200,11 +204,28 @@ export function ServiceRow({
     setExpanded((x) => !x);
   }
 
+  const name = canCheck ? (
+    <button
+      type="button"
+      className="row-label row-check"
+      dir="auto"
+      title={`${status.label}\n${multiEndpoint ? `Check all ${status.endpoints.length} hosts now` : "Check now"}`}
+      onClick={(e) => check(e)}
+    >
+      {status.label}
+    </button>
+  ) : (
+    <span className="row-label" dir="auto" title={status.label}>
+      {status.label}
+    </span>
+  );
+
   return (
     <li
       className={`row${multiEndpoint ? " row-multi" : ""}${expanded ? " row-open" : ""}`}
       ref={sortRef}
       style={sortStyle}
+      data-dragging={dragging || undefined}
       onClick={handleRowClick}
     >
       {inReorderMode ? (
@@ -214,6 +235,7 @@ export function ServiceRow({
           {...gripListeners}
           {...gripAttributes}
           title="Drag to reorder"
+          aria-label={`Reorder ${status.label}`}
         >
           <Icon name="grip" size={14} />
         </button>
@@ -230,20 +252,23 @@ export function ServiceRow({
       )}
 
       <div className="row-main">
-        {canCheck ? (
-          <button
-            type="button"
-            className="row-label row-check"
-            dir="auto"
-            title={`${status.label}\n${multiEndpoint ? `Check all ${status.endpoints.length} hosts now` : "Check now"}`}
-            onClick={(e) => check(e)}
-          >
-            {status.label}
-          </button>
-        ) : (
-          <span className="row-label" dir="auto" title={status.label}>
-            {status.label}
+        {/* The chevron stays with the name, so changing counts never move it. */}
+        {multiEndpoint ? (
+          <span className="row-name">
+            {name}
+            {!inReorderMode && (
+              <button
+                className="list-menu-btn row-chev"
+                title={expanded ? "Hide hosts" : "Show hosts"}
+                aria-label={expanded ? "Hide hosts" : "Show hosts"}
+                aria-expanded={expanded}
+              >
+                <Icon name="chevronDown" size={16} strokeWidth={2.7} />
+              </button>
+            )}
           </span>
+        ) : (
+          name
         )}
         {multiEndpoint ? (
           <span className="row-sum">
@@ -295,22 +320,15 @@ export function ServiceRow({
         </span>
       )}
 
-      {multiEndpoint && !inReorderMode && (
-        <button
-          className="list-menu-btn row-chev"
-          title={expanded ? "Collapse endpoints" : "Expand endpoints"}
-          aria-label={expanded ? "Collapse endpoints" : "Expand endpoints"}
-          aria-expanded={expanded}
-        >
-          <Icon name="chevronDown" size={16} strokeWidth={2.7} />
-        </button>
-      )}
-
       <div className="list-menu-wrap" ref={menu.wrapRef}>
         <button
           ref={menu.buttonRef}
           className="list-menu-btn"
-          onClick={menu.toggle}
+          data-service-menu={status.id}
+          onClick={() => {
+            if (!menu.open) showTell.current = Boolean(since || armed);
+            menu.toggle();
+          }}
           title="Service options"
           aria-label={`Options for ${status.label}`}
           aria-expanded={menu.open}
@@ -319,7 +337,7 @@ export function ServiceRow({
         </button>
         {menu.open && (
           <div className={`list-dropdown${menu.up ? " list-dropdown-up" : ""}`}>
-            {(since || armed) && !inReorderMode && (
+            {showTell.current && !inReorderMode && (
               <button
                 className="list-dropdown-item"
                 onClick={() => menu.choose(() => info.onToggleArmed(status.id))}
@@ -340,8 +358,8 @@ export function ServiceRow({
               onClick={() => menu.choose(handleRemove)}
               disabled={busy}
             >
-              <Icon name="x" size={15} />
-              <span>Remove</span>
+              <Icon name="trash" size={15} />
+              <span>Delete</span>
             </button>
           </div>
         )}
@@ -361,7 +379,7 @@ export function ServiceRow({
                         type="button"
                         className="row-host row-check"
                         dir="ltr"
-                        title="Check this host now"
+                        title={`${hostPort(ep)}\nCheck this host now`}
                         onClick={(e) => check(e, ep.id)}
                       >
                         <HostText ep={ep} />

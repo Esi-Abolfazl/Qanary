@@ -60,6 +60,39 @@ body,
   height: 100%;
   overflow: hidden;
 }
+/* On html and body `clip` acts as hidden. Here it stops focus() or scrollIntoView() from scrolling
+   the window sideways to the orb's glow. */
+#root {
+  overflow: clip;
+}
+
+/* One slim bar, also where macOS shows full ones: the engine's 17px bar pushed the cards off line. */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-color: var(--fill-4);
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-muted);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+.theme-switch *,
+.theme-switch *::before,
+.theme-switch *::after {
+  transition: none !important;
+}
 
 body {
   /* A faint ambient light in two corners over a soft vertical gradient. The status glow sits on top
@@ -176,8 +209,8 @@ body {
     transparent 100%
   );
 }
-.hero-alarm .logo-mark svg {
-  animation: logo-blink 1.2s ease-in-out infinite;
+.hero-alarm.hero-news .logo-mark svg {
+  animation: logo-blink 1.2s ease-in-out 3;
 }
 @keyframes logo-blink {
   50% {
@@ -271,11 +304,8 @@ body {
   transform-box: fill-box;
   transform-origin: center;
   transition:
-    transform 0.45s cubic-bezier(0.3, 1.3, 0.5, 1),
+    transform 0.22s cubic-bezier(0.23, 1, 0.32, 1),
     opacity 0.2s;
-}
-.hero-burger-bot {
-  transition-delay: 0.04s;
 }
 /* Centre 12,7 → 12,9; length 14 → 8.49 (scaleX 0.606). */
 .hero-menu-btn[aria-expanded="true"] .hero-burger-top {
@@ -318,33 +348,23 @@ body {
   box-shadow: var(--btn-shadow);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
+  /* Transitions, not keyframes: a close halfway through the opening carries on from where it is. */
+  transition:
+    width 0.22s cubic-bezier(0.23, 1, 0.32, 1),
+    opacity 0.12s;
 }
-/* Durations and delays: the last action lands at 40 + 3 × 45 + 300 = 475 ms, and closing takes
-   320 ms, both inside DRAWER_MS (useCollapsible.ts, 485). Closing slides the capsule shut into the ☰,
+/* Durations and delays: the last action lands at 20 + 3 × 25 + 180 = 275 ms, and closing takes
+   180 ms, both inside DRAWER_MS (useCollapsible.ts, 290). Closing slides the capsule shut into the ☰,
    the actions riding along with it. */
-.hero-drawer[data-anim="open"]::before {
-  animation: hero-drawer-grow 0.42s cubic-bezier(0.34, 1.25, 0.5, 1) both;
-}
 .hero-drawer[data-anim="close"]::before {
-  animation: hero-drawer-shrink 0.32s cubic-bezier(0.55, 0, 0.25, 1) both;
+  width: var(--hero-btn);
+  opacity: 0;
+  transition:
+    width 0.18s cubic-bezier(0.23, 1, 0.32, 1),
+    opacity 0.08s 0.1s;
 }
 .hero-drawer[data-anim="close"] {
   pointer-events: none;
-}
-@keyframes hero-drawer-grow {
-  from {
-    width: var(--hero-btn);
-  }
-}
-/* It ends on the ☰'s own shape; the last frames fade that ring out. */
-@keyframes hero-drawer-shrink {
-  85% {
-    opacity: 1;
-  }
-  to {
-    width: var(--hero-btn);
-    opacity: 0;
-  }
 }
 
 .hero-drawer-btn {
@@ -360,34 +380,28 @@ body {
   color: var(--text-muted);
   cursor: pointer;
   isolation: isolate;
+  /* The entrance moves `translate` and `scale`, so its delay never slows the press (`transform`). */
+  --in: 0.18s cubic-bezier(0.23, 1, 0.32, 1) calc(20ms + var(--i) * 25ms);
   transition:
     color 0.2s,
-    transform 0.2s;
-}
-.hero-drawer[data-anim="open"] .hero-drawer-btn {
-  animation: hero-item-in 0.3s cubic-bezier(0.3, 1.3, 0.5, 1) calc(40ms + var(--i) * 45ms) both;
-}
-.hero-drawer[data-anim="close"] .hero-drawer-btn {
-  animation: hero-item-out 0.32s cubic-bezier(0.55, 0, 0.25, 1) both;
-}
-@keyframes hero-item-in {
-  from {
-    opacity: 0;
-    transform: translateX(14px) scale(0.4) rotate(-45deg);
-  }
+    transform 0.2s,
+    opacity var(--in),
+    translate var(--in),
+    scale var(--in);
 }
 /* Each action travels to the ☰: one cell per step. */
-@keyframes hero-item-out {
-  40% {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-    transform: translateX(calc((var(--i) + 1) * var(--hero-btn))) scale(0.4) rotate(45deg);
-  }
+.hero-drawer[data-anim="close"] .hero-drawer-btn {
+  opacity: 0;
+  translate: calc((var(--i) + 1) * var(--hero-btn)) 0;
+  scale: 0.9;
+  transition:
+    color 0.2s,
+    opacity 0.12s 0.06s,
+    translate 0.18s cubic-bezier(0.23, 1, 0.32, 1),
+    scale 0.18s cubic-bezier(0.23, 1, 0.32, 1);
 }
 .hero-drawer-btn svg {
-  transition: transform 0.5s cubic-bezier(0.3, 1.3, 0.5, 1);
+  transition: transform 0.25s cubic-bezier(0.3, 1.3, 0.5, 1);
 }
 .hero-drawer-btn:hover:not(:disabled) {
   color: var(--text-strong);
@@ -453,17 +467,45 @@ body {
   transition-delay: 0.15s;
 }
 
+/* After the resting rules, and specific enough to beat a disabled action's opacity. */
+@starting-style {
+  .hero-drawer::before {
+    width: var(--hero-btn);
+  }
+  .hero-drawer .hero-drawer-btn {
+    opacity: 0;
+    translate: 14px 0;
+    scale: 0.9;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .hero-burger path {
     transition-duration: 0.01s;
   }
-  .hero-drawer[data-anim="open"]::before,
-  .hero-drawer[data-anim="open"] .hero-drawer-btn {
-    animation: hero-fade 0.15s both;
-  }
+  /* Opacity only. */
+  .hero-drawer::before,
+  .hero-drawer .hero-drawer-btn,
   .hero-drawer[data-anim="close"]::before,
   .hero-drawer[data-anim="close"] .hero-drawer-btn {
-    animation: hero-fade 0.15s reverse both;
+    translate: none;
+    scale: none;
+    transition: opacity 0.15s;
+  }
+  .hero-drawer[data-anim="close"]::before {
+    width: 100%;
+  }
+  .hero-drawer-btn:hover:not(:disabled) svg {
+    transform: none;
+  }
+  @starting-style {
+    .hero-drawer::before {
+      width: 100%;
+      opacity: 0;
+    }
+    .hero-drawer .hero-drawer-btn {
+      translate: none;
+      scale: none;
+    }
   }
 }
 @keyframes hero-fade {
@@ -503,7 +545,7 @@ body {
 }
 .hero-sub {
   overflow-wrap: anywhere; /* a list name can be one long word */
-  color: var(--text-muted);
+  color: light-dark(rgba(21, 19, 31, 0.76), var(--text-muted)); /* 4.5:1 on the alarm glow */
   font-size: var(--text-sm);
   line-height: 18px;
   margin-top: 1px;
@@ -512,7 +554,7 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--sp-1); /* a 15-character address and the update button fit one line at 400px and 441px */
   margin-top: 12px;
 }
 .hero-recoil .hero-headline,
@@ -521,6 +563,7 @@ body {
 }
 .hero-recoil .hero-sub {
   animation-delay: 0.05s;
+  animation-fill-mode: backwards; /* or the new sentence shows in full during the delay */
 }
 @keyframes hero-recoil {
   0% {
@@ -595,6 +638,7 @@ body {
     /* Same halo and glow in light and dark, so the orb's colour doesn't change with the theme. */
     0 0 0 var(--orb-halo) color-mix(in srgb, var(--sev) var(--tint-2), transparent),
     0 6px 34px color-mix(in srgb, var(--sev) 50%, transparent);
+  transition: transform 0.14s cubic-bezier(0.23, 1, 0.32, 1);
 }
 .status-orb::before,
 .status-orb::after {
@@ -1115,7 +1159,7 @@ body {
 }
 @keyframes orb-pop {
   0% {
-    transform: scale(0.8);
+    transform: scale(0.96);
   }
   55% {
     transform: scale(1.06);
@@ -1179,10 +1223,20 @@ body {
   .status-orb::after,
   .hero-recoil .hero-headline,
   .hero-recoil .hero-sub,
-  .hero-alarm .logo-mark svg {
+  .hero-alarm.hero-news .logo-mark svg,
+  .orb-icon,
+  .orb-icon * {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* A dialog covers the page: its loops would only make the blur behind it repaint. The Pulse light
+   is SVG animation, which StatusHero pauses. */
+.app:has(dialog[open]) :is(.hero, .lists) *,
+.app:has(dialog[open]) :is(.hero, .lists) *::before,
+.app:has(dialog[open]) :is(.hero, .lists) *::after {
+  animation-play-state: paused !important;
 }
 
 /* ---- Public IP chip ---- */
@@ -1192,7 +1246,7 @@ body {
   gap: 7px;
   min-width: 0;
   min-height: var(--h-control); /* a full IPv6 address can take a second line */
-  padding: 4px 11px;
+  padding: 4px 9px;
   border-radius: var(--r-control);
   font-size: var(--text-xs);
   color: var(--text-strong);
@@ -1241,6 +1295,12 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Cut off, the address is the last one seen. */
+.hero-offline .wan,
+.hero-offline .wan-last {
+  color: var(--text-muted);
+}
+
 /* ---- Update button: Update → Downloading… → Restart ---- */
 .update-btn {
   position: relative;
@@ -1248,6 +1308,8 @@ body {
   align-items: center;
   gap: 3px;
   height: var(--h-control);
+  justify-content: center;
+  min-width: 88px; /* one width in every phase, so the footer never wraps differently */
   padding: 0 13px 0 10px;
   border: 0;
   border-radius: var(--r-control);
@@ -1368,6 +1430,22 @@ body {
   }
 }
 
+/* Narrow windows: the update button is an icon (or the percentage), so it stays beside the chip. */
+@media (max-width: 440px) {
+  .update-btn[data-phase] {
+    justify-content: center;
+    width: 44px;
+    min-width: 0;
+    padding: 0;
+  }
+  .update-btn:not([data-phase="downloading"]) .update-btn-text {
+    display: none;
+  }
+  .wan-last-v6 {
+    display: none; /* the address needs the room; the chip's title still says it is the last one */
+  }
+}
+
 /* ---------- Lists ---------- */
 
 /* Room under the last row for the floating Done button: its 18px offset, its height and a gap. */
@@ -1389,9 +1467,9 @@ body {
 .lists {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
+  overflow-y: scroll; /* the 8px bar always takes its room, out of the right padding */
   scroll-padding: 30px 0 12px; /* a control reached with Tab keeps its focus ring clear of the edges */
-  padding: 20px var(--gutter) var(--sp-3);
+  padding: 20px calc(var(--gutter) - 8px) var(--sp-3) var(--gutter);
   /* Masonry: --cols stacks side by side, each list dealt to the shortest one (toColumns). */
   display: grid;
   grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
@@ -1485,7 +1563,6 @@ body {
   border-radius: var(--r-control);
   background: var(--btn-bg);
   box-shadow: var(--btn-shadow);
-  transition: background 0.2s;
 }
 .list-name-check {
   cursor: pointer;
@@ -1521,12 +1598,14 @@ body {
 .list-name.list-name:has(.list-name-btn:focus-visible) {
   box-shadow: var(--focus-ring);
 }
-.list-name:hover {
-  background: linear-gradient(
-    180deg,
-    var(--hl-strong),
-    var(--hl)
-  );
+.list-name {
+  transition: transform 0.14s ease-out;
+}
+.list-name-check:hover {
+  background: linear-gradient(var(--fill-2), var(--fill-2)), var(--btn-bg);
+}
+.list-name-check:active {
+  transform: scale(0.97);
 }
 .list-name-icon {
   display: grid;
@@ -1557,25 +1636,33 @@ body {
   place-items: center;
   flex: none;
   margin-right: -3px; /* the chip's 13px right padding reads too wide next to an icon */
-  color: var(--state-up);
+  color: light-dark(var(--mood-ok), var(--state-up)); /* 3:1 on the light chip */
 }
 .list-name-crit svg {
   fill: color-mix(in srgb, currentColor var(--tint-3), transparent);
 }
+/* Nothing measured yet, so no "watched, and OK". */
+.list-name-unmeasured .list-name-crit {
+  color: var(--text-muted);
+}
 
 /* Any list fully down: the chip takes a soft red tint and a thin ring that breathes slowly — low
- * priority, so no fill and no glow. Doubled classes so these also beat .list-name:hover. */
+ * priority, so no fill and no glow. Doubled classes so these also beat .list-name-check:hover. */
 .list-name.list-name-down {
-  position: relative;
-  color: var(--down-ink);
-  background: linear-gradient(
+  --down-bg: linear-gradient(
     180deg,
     light-dark(rgba(255, 255, 255, 0.85), color-mix(in srgb, var(--state-down) var(--tint-2), transparent)),
     light-dark(color-mix(in srgb, var(--state-down) 10%, rgba(255, 255, 255, 0.7)), color-mix(in srgb, var(--state-down) var(--tint-1), transparent))
   );
+  position: relative;
+  color: var(--down-ink);
+  background: var(--down-bg);
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--state-down) var(--ring), transparent),
     inset 0 1px 0 light-dark(transparent, rgba(255, 255, 255, 0.06));
+}
+.list-name.list-name-down.list-name-check:hover {
+  background: linear-gradient(var(--fill-2), var(--fill-2)), var(--down-bg);
 }
 .list-name-down::after {
   content: "";
@@ -1594,6 +1681,10 @@ body {
     0 2px 10px color-mix(in srgb, var(--state-down) var(--glow), transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
+.list-name.list-name-down.list-name-alarm.list-name-check:hover {
+  background: var(--danger-btn-bg);
+  filter: brightness(1.07);
+}
 .list-name-alarm::after {
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--state-down) var(--glow), transparent),
@@ -1606,7 +1697,9 @@ body {
 .list-name-alarm .list-name-crit svg {
   fill: none;
   transform-origin: center;
-  animation: pulse-icon 1.5s ease-in-out infinite;
+}
+.list-name-alarm[data-news] .list-name-crit svg {
+  animation: pulse-icon 1.5s ease-in-out 3;
 }
 @media (prefers-reduced-motion: reduce) {
   .list-name-down::after,
@@ -1628,6 +1721,9 @@ body {
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.list-count-partial {
+  color: var(--text-strong);
 }
 .list-count-down {
   color: var(--down-ink);
@@ -1660,8 +1756,9 @@ body {
     color 0.15s,
     transform 0.15s;
 }
-.list-menu-btn:hover {
-  background: var(--glass-strong);
+.list-menu-btn:hover,
+.list-menu-wrap > .list-menu-btn[aria-expanded="true"] {
+  background: var(--fill-3);
   color: var(--text-strong);
 }
 .list-menu-btn:active {
@@ -1680,8 +1777,12 @@ body {
 .list-collapsed .list-chevron-btn svg {
   transform: rotate(-90deg);
 }
+/* The same rule as a list: right when closed, down when open. */
+.row-chev svg {
+  transform: rotate(-90deg);
+}
 .row-open .row-chev svg {
-  transform: rotate(180deg);
+  transform: none;
 }
 
 /* Menus: opaque so they stay readable over any glow. */
@@ -1698,7 +1799,7 @@ body {
   border: 1px solid var(--menu-border);
   box-shadow: var(--menu-shadow);
   transform-origin: top right;
-  animation: dropdown-in 0.17s cubic-bezier(0.3, 1.3, 0.5, 1);
+  animation: dropdown-in 0.15s cubic-bezier(0.23, 1, 0.32, 1);
 }
 .list-dropdown-up {
   top: auto;
@@ -1708,7 +1809,7 @@ body {
 @keyframes dropdown-in {
   from {
     opacity: 0;
-    transform: scale(0.92) translateY(-4px);
+    transform: scale(0.96);
   }
 }
 .list-dropdown-item {
@@ -1779,35 +1880,26 @@ body {
   min-height: 0;
   min-width: 0;
 }
+/* A transition, so a second click halfway carries on from the current height. */
 .collapsible[data-anim="open"],
 .collapsible[data-anim="close"] {
-  animation-duration: var(--collapse-ms);
-  animation-timing-function: cubic-bezier(0.3, 0.9, 0.4, 1);
-  animation-fill-mode: both;
-}
-.collapsible[data-anim="open"] {
-  animation-name: collapse-open;
+  transition: grid-template-rows var(--collapse-ms) cubic-bezier(0.3, 0.9, 0.4, 1);
 }
 .collapsible[data-anim="close"] {
-  animation-name: collapse-close;
+  grid-template-rows: 0fr;
+}
+@starting-style {
+  .collapsible[data-anim="open"] {
+    grid-template-rows: 0fr;
+  }
 }
 .collapsible[data-anim="open"] > .collapsible-in,
 .collapsible[data-anim="close"] > .collapsible-in {
   overflow: hidden;
 }
-@keyframes collapse-open {
-  from {
-    grid-template-rows: 0fr;
-  }
-}
-@keyframes collapse-close {
-  to {
-    grid-template-rows: 0fr;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .collapsible {
-    animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -1844,14 +1936,14 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 9px;
+  gap: 0 9px; /* a row gap would appear and vanish with an open group, outside its tween */
   min-height: 36px;
   padding: 6px;
   border-radius: 12px;
   transition: background 0.15s;
 }
 .row:hover {
-  background: var(--glass);
+  background: light-dark(var(--fill-1), var(--fill-2));
 }
 /* Hairline between rows, hidden around the hovered one. */
 .row:not(:first-child)::before {
@@ -1888,7 +1980,13 @@ body {
 }
 /* Hovering an open group must not swap its panel for the plain row hover and back: it only deepens. */
 .row-open:hover {
-  background: var(--fill-1);
+  background: var(--fill-2);
+}
+/* A dragged card or row is lifted over its neighbours, and opaque so they don't show through. */
+.list[data-dragging],
+.row[data-dragging] {
+  background: var(--card-bg), var(--bg-layer);
+  box-shadow: var(--menu-shadow);
 }
 
 /* Status colors: one place, reused by the avatar dot, the badge and the count dots. */
@@ -2030,6 +2128,11 @@ body {
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
 }
+/* After .row-check, whose `font: inherit` would take the name's weight. */
+.row-label.row-check {
+  font-weight: 620;
+  letter-spacing: 0.05px;
+}
 .row-check:focus-visible {
   outline: 0;
   box-shadow: var(--focus-ring);
@@ -2040,12 +2143,12 @@ body {
   min-width: 0;
   max-width: max-content;
   white-space: nowrap;
-  color: light-dark(var(--text-muted), color-mix(in srgb, var(--text-muted) 72%, transparent));
+  color: light-dark(var(--text-muted), color-mix(in srgb, var(--text-muted) 78%, transparent));
   font-size: 13px;
 }
 /* Room for a port beside a few letters of the host. */
 .row-host:has(.host-port) {
-  flex-basis: 76px;
+  flex-basis: 56px;
 }
 .host-name {
   min-width: 0;
@@ -2057,7 +2160,7 @@ body {
   flex: none;
   color: var(--text-muted);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: 400;
   white-space: nowrap;
 }
 .ping-dots {
@@ -2180,8 +2283,20 @@ body {
   color: light-dark(rgba(21, 19, 31, 0.52), rgba(255, 255, 255, 0.38)); /* 3:1 on the card */
 }
 .row .list-menu-wrap > .list-menu-btn:hover,
-.row .list-menu-wrap > .list-menu-btn:focus-visible {
+.row .list-menu-wrap > .list-menu-btn:focus-visible,
+.row .list-menu-wrap > .list-menu-btn[aria-expanded="true"] {
   color: var(--text-strong);
+}
+/* The name and its chevron wrap as one; the counts go under them. */
+.row-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.row-name .row-chev {
+  margin: -4px 0;
 }
 
 /* Endpoint sub-list (multi-endpoint services) */
@@ -2189,14 +2304,14 @@ body {
   position: relative;
   list-style: none;
   margin: 0;
-  padding: 0 0 6px;
+  padding: 9px 0 6px;
 }
 /* a thin line down the group, under the avatar */
 .endpoint-list::before {
   content: "";
   position: absolute;
   left: 12px;
-  top: 2px;
+  top: 11px;
   bottom: 14px;
   width: 1px;
   border-radius: 1px;
@@ -2212,6 +2327,12 @@ body {
   gap: 10px;
   padding: 6px 8px 6px 34px;
   line-height: 16px;
+}
+/* A full-width card has room to end the values where the rows' do, before the ⋮. */
+@container list (min-width: 477px) {
+  .endpoint-row {
+    padding-right: 36px;
+  }
 }
 .endpoint-row .row-host {
   flex: 0 1 auto;
@@ -2255,10 +2376,20 @@ body {
   /* Plain flex centring — computed correctly on first paint (no margin-auto inside an
    * overflow-scroll container, which was the reflow quirk). The modal scrolls internally
    * when taller than the viewport, so this container never needs to scroll or clip. */
-  display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
+  animation: hero-fade 0.16s ease-out; /* dim, blur and sheet together; closing is instant */
+}
+/* Only once open: visible before showModal(), it would take the focus and lose the opener. */
+.modal-overlay[open] {
+  display: flex;
+}
+/* No scale: the sheet's controls keep their size from the first frame. */
+@keyframes dialog-in {
+  from {
+    transform: translateY(8px);
+  }
 }
 .modal-overlay::backdrop {
   display: none; /* the overlay itself dims and blurs */
@@ -2283,6 +2414,7 @@ body {
   box-shadow:
     inset 0 1px 0 var(--hl),
     0 30px 80px rgba(0, 0, 0, 0.45);
+  animation: dialog-in 0.2s cubic-bezier(0.23, 1, 0.32, 1);
 }
 /* Only the cards scroll, so the title and Save stay in view. */
 .modal-settings {
@@ -2302,9 +2434,15 @@ body {
   flex-direction: column;
   gap: 14px;
   min-height: 0;
-  padding: 2px 18px 18px;
-  overflow-y: auto;
-  scroll-padding: 8px 0;
+  padding: 16px 10px 18px 18px; /* 10px and the 8px bar */
+  overflow-y: scroll;
+  scroll-padding: 18px 0 8px;
+  /* Content scrolling under the title fades out; the padding keeps it clear of the fade at rest. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0, 0, 0, 0.4) 6px, #000 14px);
+  mask-image: linear-gradient(to bottom, transparent 0, rgba(0, 0, 0, 0.4) 6px, #000 14px);
+}
+.modal-settings .modal-title {
+  margin-bottom: 0;
 }
 .settings-body:focus {
   outline: 0; /* it holds the first focus, so the arrow keys scroll it */
@@ -2325,28 +2463,29 @@ body {
 }
 .modal-changelog {
   max-width: 480px;
+  /* Only the body scrolls, so the title and the buttons stay in view. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 /* Scrollable stack of version cards */
 .changelog-body {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
   font-size: 13px;
   line-height: 1.55;
   max-height: 400px;
-  overflow-y: auto;
+  overflow-y: scroll;
   word-break: break-word;
-  margin: 0 0 16px;
+  margin: 0 -8px 12px 0; /* the bar sits in the sheet's padding */
   color: var(--text);
 }
 
-/* Recent changes: only the list scrolls, so the title and the buttons stay in view. */
-.modal-history {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
+/* Recent changes */
 .modal-history .modal-title {
   margin-bottom: 0;
 }
@@ -2354,8 +2493,9 @@ body {
   flex: 1 1 auto;
   min-height: 0;
   max-height: 400px;
-  margin: 12px 0;
-  overflow-y: auto;
+  margin: 12px -8px 12px 0; /* the bar sits in the sheet's padding */
+  overflow-y: scroll;
+  overflow-anchor: none; /* RecentChanges keeps the place; the browser's anchoring would add it twice */
   border-radius: var(--r-sm);
 }
 .history-body:focus-visible {
@@ -2411,9 +2551,19 @@ body {
   flex: none;
   min-width: 96px;
 }
-.modal-history .history-confirm ~ .modal-cancel {
+.modal-history .history-confirm ~ button {
   flex: none;
   min-width: 72px;
+  padding: 0 12px;
+}
+/* The same footer line as Settings. */
+.modal-history .history-body {
+  margin-bottom: 0;
+}
+.modal-history .modal-actions {
+  margin: 0 -18px;
+  padding: 12px 18px 0;
+  border-top: 1px solid var(--border);
 }
 .history-confirm {
   flex: 1;
@@ -2441,17 +2591,31 @@ body {
   padding: 10px 12px;
   background: none;
   border: none;
-  border-bottom: 1px solid transparent;
   cursor: pointer;
   text-align: left;
   color: var(--text);
   transition: background 0.12s;
 }
 .cl-version-head:hover {
-  background: var(--glass-strong);
+  background: var(--fill-2);
 }
-.cl-version-head--open {
-  border-bottom-color: var(--border);
+/* Drawn inside: the card clips an outer ring. */
+.cl-version-head:focus-visible {
+  outline: 2px solid var(--focus-color);
+  outline-offset: -3px;
+  border-radius: 13px;
+}
+.cl-version-head svg {
+  transform: rotate(-90deg);
+  transition: transform 0.2s ease-out;
+}
+.cl-version-head--open svg {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cl-version-head svg {
+    transition: none;
+  }
 }
 .cl-version-name {
   font-size: var(--text-md);
@@ -2479,6 +2643,7 @@ body {
 /* Notes body */
 .cl-version-body {
   padding: 12px 14px;
+  border-top: 1px solid var(--border);
 }
 .cl-version-body .cl-h {
   font-size: 11px;
@@ -2606,6 +2771,9 @@ body {
   font-size: 13px;
   text-align: center;
   cursor: pointer;
+  transition:
+    transform 0.14s cubic-bezier(0.23, 1, 0.32, 1),
+    filter 0.15s;
 }
 .modal-cancel {
   background: var(--btn-bg);
@@ -2620,9 +2788,12 @@ body {
   color: var(--brand-ink);
   font-weight: 600;
 }
-.modal-cancel:hover:not(:disabled),
-.modal-save:hover:not(:disabled) {
+.modal-cancel:hover:not(:disabled) {
   filter: brightness(1.12);
+}
+/* Brighter turns the yellow lemon. */
+.modal-save:hover:not(:disabled) {
+  filter: brightness(1.07);
 }
 .modal-cancel:active:not(:disabled),
 .modal-save:active:not(:disabled) {
@@ -2676,8 +2847,14 @@ body {
   box-shadow: var(--focus-ring-soft);
 }
 
-.modal-name-input[aria-invalid="true"] {
+.modal-name-input[aria-invalid="true"],
+.modal-textarea[aria-invalid="true"] {
   border-color: var(--down-ink);
+}
+.modal-field-label {
+  margin-bottom: -6px;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 /* ---------- Service modal (textarea variant) ---------- */
@@ -2704,30 +2881,11 @@ body {
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  font-weight: 600;
-}
-.modal-block-label em {
-  font-style: normal;
   font-weight: 500;
-  color: var(--text-muted);
+  white-space: nowrap;
 }
-.modal-help {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border-radius: 50%;
-  border: 1px solid var(--border, currentColor);
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  cursor: pointer;
-}
-.modal-help[aria-expanded="true"] {
-  color: var(--text-strong);
+.modal-block-label .icon-help {
+  margin-left: 0; /* the label's own gap */
 }
 .modal-hint {
   font-size: 12px;
@@ -2741,22 +2899,21 @@ body {
   color: var(--down-ink);
   margin: 2px 0 0;
 }
+.modal-confirm .modal-error {
+  margin: 0 0 12px;
+}
 
 /* ---------- Settings (inside modal) ---------- */
 
 .provider-input {
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: var(--r-sm);
-  padding: 7px 9px;
-  font-size: 13px;
   width: 100%;
-}
-.provider-input {
+  height: var(--h-control);
+  padding: 0 10px;
   font-family: var(--font-mono);
   font-size: 12.5px;
-  padding: 8px 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
 }
 
 /* Grouped settings card — all-edge rounded border around a labelled section,
@@ -2913,6 +3070,7 @@ body {
 .icon-popover,
 .tray-menu {
   position: absolute;
+  animation: dropdown-in 0.15s cubic-bezier(0.23, 1, 0.32, 1);
   z-index: 20;
   top: calc(100% + 6px);
   padding: 12px;
@@ -2924,6 +3082,18 @@ body {
 .icon-popover {
   left: -4px;
   right: -4px;
+  transform-origin: 90px 0; /* it hangs from the "?" */
+}
+/* Reduced motion: menus and pop-ups fade, the dialog's sheet stays put. */
+@media (prefers-reduced-motion: reduce) {
+  .list-dropdown,
+  .icon-popover,
+  .tray-menu {
+    animation: hero-fade 0.12s ease-out both;
+  }
+  .modal {
+    animation: none;
+  }
 }
 .icon-popover-title {
   margin-bottom: 8px;
@@ -2940,7 +3110,7 @@ body {
   text-align: center;
 }
 .icon-state {
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.25;
   color: var(--text-muted);
 }
@@ -2990,7 +3160,7 @@ body {
   width: 194px; /* the same as .seg, so the two controls line up */
   height: 36px;
   flex-shrink: 0;
-  padding: 0 14px;
+  padding: 0 10px 0 12px;
   border-radius: 12px;
   cursor: pointer;
   font: inherit;
@@ -2998,6 +3168,19 @@ body {
   background: var(--btn-bg);
   border: 1px solid var(--btn-border);
   box-shadow: var(--btn-shadow);
+}
+.tray-dd > svg:last-child {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 0.2s;
+}
+.tray-dd[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tray-dd > svg:last-child {
+    transition: none;
+  }
 }
 .tray-strip {
   display: flex;
@@ -3017,9 +3200,9 @@ body {
 /* The menu opens right under the dropdown, centred on it. Three one-line rows of the same height:
  * the name on the left, the five states on the right in a column that lines up from row to row. */
 .tray-menu {
-  left: 50%;
+  right: 0; /* not centred by a transform: the entrance animates `transform` */
   width: 224px;
-  transform: translateX(-50%);
+  transform-origin: top right;
   display: grid;
   gap: 7px; /* room for the hairline between the rows, clear of the hover fill and the chosen ring */
   padding: 6px;
@@ -3142,8 +3325,13 @@ body {
   outline: 0;
   box-shadow: var(--focus-ring);
 }
-/* Theme + Reset to defaults (moved here from the old hero menu). */
-.theme-btn,
+/* Theme: three words in the status icon's width. */
+.seg-theme .seg-opt {
+  padding: 5px 4px;
+}
+.icon-pick-row + .icon-pick {
+  margin-top: 0;
+}
 .reset-btn {
   display: flex;
   align-items: center;
@@ -3159,7 +3347,7 @@ body {
 }
 /* Inline export/import feedback. Success is muted-neutral, not alarm-red. */
 .config-msg {
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 2px;
 }
 .config-msg-ok {
@@ -3183,14 +3371,21 @@ body {
 }
 .interval-row input {
   width: 64px;
+  height: var(--h-control);
   text-align: center;
   background: var(--bg-inset);
   border: 1px solid var(--border);
   color: var(--text-strong);
-  border-radius: 10px;
-  padding: 7px;
+  border-radius: var(--r-control);
+  padding: 0 8px;
   font: inherit;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+.interval-row input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 .interval-row input:focus {
   outline: 0;
@@ -3202,6 +3397,16 @@ body {
   color: var(--text-muted);
   margin: 8px 0 0;
   line-height: 1.4;
+}
+/* A note belongs to the row above it: 6px under it, 18px before the next switch. */
+.settings-card > .settings-note {
+  margin-top: -2px;
+}
+.settings-card > .settings-note + .system-toggle-row {
+  margin-top: 10px;
+}
+.alert-status + .settings-note {
+  margin-top: 0;
 }
 
 /* CSS toggle switch — hides the native checkbox, styles a sliding track. */
@@ -3357,7 +3562,7 @@ body {
 }
 .volume-row:has(.volume-slider:disabled) .volume-label,
 .volume-row:has(.volume-slider:disabled) .volume-readout {
-  opacity: 0.5;
+  opacity: 0.75; /* still the saved value, worth reading */
 }
 
 /* ---------- Update section (Settings footer) ---------- */
@@ -3393,10 +3598,15 @@ body {
   text-align: left;
   text-decoration: underline;
   text-underline-offset: 2px;
+  border-radius: var(--r-sm);
   transition: color 0.15s;
 }
 .release-notes-link:hover {
   color: var(--text);
+}
+.release-notes-link:focus-visible {
+  outline: 0;
+  box-shadow: var(--focus-ring);
 }
 
 /* Right: status message + action button in a row */
@@ -3467,6 +3677,12 @@ button:disabled {
   opacity: 0.5;
   cursor: default;
 }
+/* A save is running and the label says so: fading the yellow would fade its ink with it. */
+.modal-save:disabled {
+  opacity: 1;
+  filter: saturate(0.6);
+  cursor: progress;
+}
 
 @keyframes spin {
   to {
@@ -3514,10 +3730,10 @@ button:disabled {
   height: 24px;
 }
 
-/* Service-row grip: replaces the 16×16 dot slot */
+/* Service-row grip: the size of the tile it replaces, so the names don't move */
 .row-grip-btn {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
 }
 
 /* List section while reorder mode is active — subtle dashed outline. */
@@ -3551,6 +3767,7 @@ button:disabled {
 
 /* IP provider sortable slot: grip + input side-by-side */
 .provider-slot {
+  position: relative; /* for the dragged slot's z-index */
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3637,4 +3854,94 @@ button:disabled {
 .notice-close:hover {
   opacity: 1;
   background: color-mix(in srgb, currentColor var(--tint-1), transparent);
+}
+
+/* The first-run screen's one action. */
+.empty-add {
+  height: var(--h-action);
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: var(--brand-btn-bg);
+  box-shadow: var(--brand-btn-shadow);
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.empty-add:hover {
+  filter: brightness(1.07);
+}
+.empty-add:focus-visible {
+  outline: 0;
+  box-shadow: var(--focus-ring);
+}
+
+/* Press feedback. `scale`, because the Done button is centred with a transform. */
+.update-check-btn,
+.update-install-btn,
+.reorder-done-btn,
+.notice > button:not(.notice-close) {
+  transition:
+    scale 0.14s cubic-bezier(0.23, 1, 0.32, 1),
+    filter 0.15s;
+}
+.update-check-btn:active:not(:disabled),
+.update-install-btn:active:not(:disabled),
+.reorder-done-btn:active,
+.notice > button:not(.notice-close):active {
+  scale: 0.98;
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-orb,
+  .modal-cancel,
+  .modal-save,
+  .update-check-btn,
+  .update-install-btn,
+  .reorder-done-btn,
+  .notice > button:not(.notice-close) {
+    transition: none;
+  }
+}
+/* Nothing slides, turns or shrinks. */
+@media (prefers-reduced-motion: reduce) {
+  .list-chevron-btn svg,
+  .row-chev svg,
+  .switch-track::after,
+  .modal-switch::after,
+  .alert-grid input[type="checkbox"]::after {
+    transition: none;
+  }
+  .hero-tip {
+    translate: -50% 0;
+    transition: opacity 0.12s;
+  }
+  .hero-btn,
+  .list-menu-btn,
+  .hero-drawer-btn,
+  .config-action-btn {
+    transition-property: background, border-color, box-shadow, color, filter, opacity;
+  }
+  .hero-btn:active,
+  .list-menu-btn:active,
+  .hero-drawer-btn:active:not(:disabled),
+  .config-action-btn:active:not(:disabled) {
+    transform: none;
+  }
+  .list-name-check:active,
+  .status-orb:active:not(:disabled),
+  .status-orb:active:not(:disabled) .orb-refresh svg,
+  .status-orb[data-icon="pulse"]:active:not(:disabled) .orb-refresh svg,
+  .update-btn:active:not(:disabled),
+  .modal-cancel:active:not(:disabled),
+  .modal-save:active:not(:disabled) {
+    transform: none;
+  }
+  .update-check-btn:active:not(:disabled),
+  .update-install-btn:active:not(:disabled),
+  .reorder-done-btn:active,
+  .notice > button:not(.notice-close):active {
+    scale: none;
+  }
 }

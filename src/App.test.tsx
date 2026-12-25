@@ -147,7 +147,8 @@ describe("App", () => {
     vi.mocked(api.getSnapshot).mockResolvedValue({ ...SNAPSHOT, lists: [] });
     render(<App />);
     expect(await screen.findByText("Nothing to watch")).toBeInTheDocument();
-    const empty = (await screen.findByText(/No lists yet/)).closest(".loading") as HTMLElement;
+    await waitFor(() => expect(document.querySelector(".loading .empty-add")).not.toBeNull());
+    const empty = document.querySelector(".loading") as HTMLElement;
     await user.click(within(empty).getByRole("button", { name: "Add list" }));
     expect(screen.getByRole("heading", { name: /list/i })).toBeInTheDocument();
   });
@@ -160,7 +161,7 @@ describe("App", () => {
     });
     vi.mocked(api.getSnapshot).mockResolvedValue({ ...SNAPSHOT, lists: [] });
     render(<App />);
-    await screen.findByText(/No lists yet/);
+    await waitFor(() => expect(document.querySelector(".loading .empty-add")).not.toBeNull());
     act(() => menu("edit-order"));
     expect(screen.queryByRole("button", { name: /^done$/i })).not.toBeInTheDocument();
   });
@@ -268,8 +269,8 @@ describe("App", () => {
 
     await user.click(screen.getByTitle("Service options"));
     await user.click(screen.getByRole("button", { name: /^edit$/i }));
-    expect(screen.getByLabelText("Label")).toHaveValue("google.com");
-    expect(screen.getByLabelText("Endpoints")).toHaveValue("google.com");
+    expect(screen.getByLabelText("Name (optional)")).toHaveValue("google.com");
+    expect(screen.getByLabelText("Hosts")).toHaveValue("google.com");
     await user.click(screen.getByRole("button", { name: /^save$/i }));
 
     expect(api.updateService).toHaveBeenCalledWith("internet", "s1", "google.com", [
@@ -304,7 +305,7 @@ describe("App", () => {
       vi.mocked(api.updateService).mockResolvedValue(CONFIG);
       await openEdit(user);
 
-      expect(screen.getByRole("radiogroup", { name: /check cloudflare block/i })).toBeInTheDocument();
+      expect(screen.getByRole("radiogroup", { name: /^block check$/i })).toBeInTheDocument();
       expect(choice(/^default \(off\)$/i)).toHaveAttribute("aria-checked", "true");
       expect(screen.queryByRole("note")).toBeNull();
       await user.click(screen.getByRole("button", { name: /what does this do/i }));
@@ -350,7 +351,7 @@ describe("App", () => {
       await waitFor(() => screen.getByText("All clear"));
 
       await heroAction(user, /^settings$/i);
-      const sw = screen.getByLabelText(/^check cloudflare block$/i);
+      const sw = screen.getByLabelText(/^detect block pages$/i);
       expect(sw).not.toBeChecked();
       await user.click(sw);
       await user.click(screen.getByRole("button", { name: /^save$/i }));
@@ -386,7 +387,7 @@ describe("App", () => {
 
     await user.click(screen.getByTitle("List options"));
     const items = screen.getAllByRole("button").filter((b) => b.className.includes("list-dropdown-item"));
-    expect(items.map((b) => b.textContent)).toEqual(["Edit", "Edit order", "Delete"]);
+    expect(items.map((b) => b.textContent)).toEqual(["Edit list", "Edit order", "Delete"]);
     await user.click(items[1]);
     expect(screen.getByRole("button", { name: /^done$/i })).toBeInTheDocument();
     expect(screen.getAllByTitle("Drag to reorder").length).toBeGreaterThan(0);
@@ -472,7 +473,7 @@ describe("App", () => {
       vi.mocked(update.checkForUpdate).mockResolvedValue({ version: "1.0.1", body: null });
       render(<App />);
       await user.click(await screen.findByRole("button", { name: /^update$/i }));
-      await screen.findByRole("button", { name: /^restart$/i });
+      await screen.findByRole("button", { name: /^restart qanary/i });
 
       // The 6h re-check (here via the visibility path) finds 1.0.2 while 1.0.1 is on disk.
       vi.mocked(update.checkForUpdate).mockResolvedValue({ version: "1.0.2", body: null });
@@ -497,7 +498,7 @@ describe("App", () => {
       expect(update.downloadUpdate).toHaveBeenCalledTimes(1);
       expect(update.installAndRelaunch).not.toHaveBeenCalled();
       // A restart is still offered for anyone who wants the new version now.
-      expect(await screen.findByRole("button", { name: /^restart$/i })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /^restart qanary/i })).toBeInTheDocument();
     });
 
     // Login autostart runs before wifi/VPN are up: the first check fails and must not wait 6h.
@@ -561,7 +562,7 @@ describe("App", () => {
 
     vi.mocked(api.getSnapshot).mockResolvedValue({ ...SNAPSHOT, overall: "red", cut_off: true });
     const second = render(<App />);
-    expect(await screen.findByText("You're offline")).toBeInTheDocument();
+    expect(await screen.findByText("You’re offline")).toBeInTheDocument();
     expect(second.container.querySelector(".hero")).toHaveClass("hero-offline");
     // No network on this machine: a refresh can't help, so the orb doesn't offer one.
     expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
@@ -670,7 +671,7 @@ describe("App", () => {
     await waitFor(() => screen.getByText("All clear"));
     await heroAction(user, /^settings$/i);
 
-    for (const name of ["Appearance", "Config", /^IP providers/, /^Probe interval/, "Alerts", "System"]) {
+    for (const name of ["Appearance", "Config", /^IP providers/, /^Check interval/, "Alerts", "System"]) {
       const group = screen.getByRole("group", { name });
       expect(group.firstElementChild).toHaveClass("settings-card-title");
     }
@@ -822,7 +823,7 @@ describe("App", () => {
 
       vi.mocked(api.getSnapshot).mockResolvedValue({ ...SNAPSHOT, overall: "red", cut_off: true });
       const offline = await renderPulse();
-      await screen.findByText("You're offline");
+      await screen.findByText("You’re offline");
       const off = offline.container.querySelector(".status-orb .orb-icon");
       expect(off).toHaveClass("off-wifi");
       expect(off?.querySelectorAll(".sq1, .sq2, .sq3")).toHaveLength(3);
@@ -883,7 +884,7 @@ describe("App", () => {
       await waitFor(() => screen.getByText("All clear"));
       await heroAction(user, /^settings$/i);
       const trigger = screen.getByRole("button", { name: "Menu bar" });
-      const filledBtn = screen.getByRole("checkbox", { name: "Filled menubar icons" });
+      const filledBtn = screen.getByRole("checkbox", { name: "Filled menu bar icons" });
       const openMenu = async () => {
         await user.click(trigger);
         return within(screen.getByRole("group", { name: "Menu bar" }));
@@ -990,7 +991,7 @@ describe("App", () => {
       expect(api.updateSettings).not.toHaveBeenCalled();
 
       await heroAction(user, /^settings$/i);
-      expect(screen.getByRole("checkbox", { name: "Filled menubar icons" })).not.toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Filled menu bar icons" })).not.toBeChecked();
       await user.click(screen.getByRole("button", { name: "Menu bar" }));
       const again = within(screen.getByRole("group", { name: "Menu bar" }));
       expect(again.getByRole("button", { name: /^Same as app/ })).toHaveAttribute("aria-pressed", "true");
@@ -1022,16 +1023,19 @@ describe("App", () => {
 
   // Theme + "Reset to defaults" moved from the old hero menu into Settings; same behavior.
   describe("Settings keeps the Theme and Reset to defaults controls", () => {
-    it("Theme cycles System → Light → Dark", async () => {
+    it("Theme offers System, Light and Dark, and applies the pick at once", async () => {
       const user = userEvent.setup();
       render(<App />);
       await waitFor(() => screen.getByText("All clear"));
       await heroAction(user, /^settings$/i);
 
-      await user.click(screen.getByRole("button", { name: /theme: system/i }));
-      expect(screen.getByRole("button", { name: /theme: light/i })).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: /theme: light/i }));
-      expect(screen.getByRole("button", { name: /theme: dark/i })).toBeInTheDocument();
+      const theme = within(screen.getByRole("radiogroup", { name: "Theme" }));
+      expect(theme.getByRole("radio", { name: "System" })).toHaveAttribute("aria-checked", "true");
+      await user.click(theme.getByRole("radio", { name: "Light" }));
+      expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+      await user.click(theme.getByRole("radio", { name: "Dark" }));
+      expect(theme.getByRole("radio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
+      expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     });
 
     it("Reset asks first; Cancel backs out without resetting", async () => {
@@ -1130,7 +1134,7 @@ describe("App", () => {
     expect(api.importConfig).not.toHaveBeenCalled();
 
     // Confirm → importConfig fires with the picked path.
-    await user.click(screen.getByRole("button", { name: /overwrite/i }));
+    await user.click(screen.getByRole("button", { name: /import and replace/i }));
     expect(api.importConfig).toHaveBeenCalledWith("/tmp/picked-config.json");
   });
 
@@ -1225,7 +1229,7 @@ describe("App", () => {
       await user.type(screen.getByLabelText("Name"), "Work");
       await user.click(critical);
       expect(critical).toHaveAttribute("aria-checked", "true");
-      await user.click(screen.getByRole("button", { name: /^save$/i }));
+      await user.click(screen.getByRole("button", { name: /^add$/i }));
 
       expect(api.addList).toHaveBeenCalledWith("Work", "", true);
     });
@@ -1334,9 +1338,9 @@ describe("App", () => {
       // The row (here its endpoint summary) expands the group; the name re-checks it instead.
       await user.click(screen.getByTitle("2 up"));
       expect(screen.getByText("www.gstatic.com")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /collapse endpoints/i })).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("button", { name: /hide hosts/i })).toHaveAttribute("aria-expanded", "true");
 
-      await user.click(screen.getByRole("button", { name: /collapse endpoints/i }));
+      await user.click(screen.getByRole("button", { name: /hide hosts/i }));
       await waitFor(() => expect(screen.queryByText("www.gstatic.com")).not.toBeInTheDocument());
     });
 
@@ -1381,7 +1385,7 @@ describe("App", () => {
         vi.mocked(api.getSnapshot).mockResolvedValue(group());
         render(<App />);
         await waitFor(() => screen.getByText("Claude"));
-        await user.click(screen.getByRole("button", { name: /expand endpoints/i }));
+        await user.click(screen.getByRole("button", { name: /show hosts/i }));
 
         await user.click(screen.getByRole("button", { name: "api.anthropic.com" }));
         expect(api.checkNow).toHaveBeenCalledTimes(1);
@@ -1428,7 +1432,7 @@ describe("App", () => {
           "Average of 3 of 4 hosts that answered · fastest 30 ms · slowest 200 ms",
         );
 
-        await user.click(screen.getByRole("button", { name: /expand endpoints/i }));
+        await user.click(screen.getByRole("button", { name: /show hosts/i }));
         expect(screen.queryByText("~87 ms")).not.toBeInTheDocument();
         expect(screen.getByText("200 ms")).toBeInTheDocument(); // each host shows its own instead
       });
@@ -1441,7 +1445,8 @@ describe("App", () => {
           }),
         );
         const first = render(<App />);
-        await waitFor(() => screen.getByText("Claude"));
+        // The hero names the service too.
+        await waitFor(() => screen.getByText("Claude", { selector: ".row-label" }));
         expect(screen.queryByText(/~\d+ ms/)).not.toBeInTheDocument();
         first.unmount();
 
@@ -1499,7 +1504,7 @@ describe("App", () => {
         await waitFor(() => screen.getByText("Claude"));
         expect(container.querySelectorAll(".row-pinging")).toHaveLength(1); // the group row
 
-        await user.click(screen.getByRole("button", { name: /expand endpoints/i }));
+        await user.click(screen.getByRole("button", { name: /show hosts/i }));
         // Group row + the one host in flight; the other two hosts keep their normal look.
         expect(container.querySelectorAll(".row-pinging")).toHaveLength(2);
         const rows = Array.from(container.querySelectorAll(".endpoint-row"));
@@ -1518,7 +1523,7 @@ describe("App", () => {
         );
         render(<App />);
         await waitFor(() => screen.getByText("Claude"));
-        await user.click(screen.getByRole("button", { name: /expand endpoints/i }));
+        await user.click(screen.getByRole("button", { name: /show hosts/i }));
 
         await user.click(screen.getByRole("button", { name: "api.anthropic.com" })); // in flight: ignored
         expect(api.checkNow).not.toHaveBeenCalled();
@@ -1618,6 +1623,22 @@ describe("App", () => {
       expect(screen.getByRole("button", { name: /^edit$/i })).toBeInTheDocument();
       expect(screen.queryByText("www.gstatic.com")).not.toBeInTheDocument();
     });
+
+    it("a recovery while the ⋮ menu is open leaves its items as they were", async () => {
+      const user = userEvent.setup();
+      const snap = (state: "up" | "down") =>
+        snapWith({ services: [{ id: "g", label: "Google", state, endpoints: [ep("a", "google.com", state)] }] });
+      vi.mocked(api.getSnapshot).mockResolvedValue(snap("down"));
+      render(<App />);
+      await user.click(await screen.findByTitle("Service options"));
+      const items = () => [...document.querySelectorAll(".list-dropdown-item")].map((b) => b.textContent);
+      const before = items();
+      expect(before).toEqual(["Tell me when it's back", "Edit", "Delete"]);
+
+      act(() => vi.mocked(api.onStatusUpdate).mock.calls[0][0](snap("up")));
+      expect(screen.queryByText("Down")).not.toBeInTheDocument();
+      expect(items()).toEqual(before);
+    });
   });
 
   it('wildcard endpoint renders blue "reachable" dot and "TCP only" note', async () => {
@@ -1655,8 +1676,8 @@ describe("App", () => {
 
     handleSnapshot({ ...SNAPSHOT, cut_off: true });
 
-    expect(await screen.findByText("You're offline")).toBeInTheDocument();
-    expect(screen.getByText("Can't reach anything. Check your connection.")).toBeInTheDocument();
+    expect(await screen.findByText("You’re offline")).toBeInTheDocument();
+    expect(screen.getByText("Can’t reach anything. Check your connection.")).toBeInTheDocument();
     // The class lives on the shared ancestor (main.app), not the header, so the
     // .cut-off CSS override reaches ServiceRow's dots too (see App.css).
     expect(document.querySelector("main.app.cut-off")).not.toBeNull();
@@ -1668,8 +1689,8 @@ describe("App", () => {
   // this file hang under them, and src/test/setup.ts only runs `cleanup` in afterEach.
   describe("alert batch (idle-debounced)", () => {
     const OFFLINE = {
-      title: "You're offline",
-      body: "Can't reach anything. Check your connection.",
+      title: "You’re offline",
+      body: "Can’t reach anything. Check your connection.",
     };
     /** SNAPSHOT's only list is non-critical, so it can never transition. Make it critical. */
     const CRIT: Snapshot = {
@@ -2141,16 +2162,16 @@ describe("App", () => {
   it("a refused import closes Settings and says why", async () => {
     const { open: openMock } = await import("@tauri-apps/plugin-dialog");
     vi.mocked(openMock).mockResolvedValue("/tmp/picked-config.json");
-    vi.mocked(api.importConfig).mockRejectedValue('Invalid config file: "x" isn\'t a valid host name.');
+    vi.mocked(api.importConfig).mockRejectedValue('This config can\'t be used. "x" isn\'t a valid host name.');
     const user = userEvent.setup();
     render(<App />);
     await waitFor(() => screen.getByText("All clear"));
 
     await heroAction(user, /^settings$/i);
     await user.click(screen.getByRole("button", { name: /import/i }));
-    await user.click(await screen.findByRole("button", { name: /overwrite/i }));
+    await user.click(await screen.findByRole("button", { name: /import and replace/i }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid config file");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This config can't be used.");
     expect(screen.queryByRole("heading", { name: /^settings$/i })).not.toBeInTheDocument();
   });
 
