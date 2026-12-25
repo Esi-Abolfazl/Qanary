@@ -16,7 +16,8 @@ it back exactly, size included, so the controls read as one set.
 
 - Every switch is the v0.6.5 switch as it was: a 36×20 track, a flat white 16px knob, the `--border`
   color when off and flat `--switch-on` (`#ffcc00`, v0.6.5's brand gold) when on. No gradient,
-  glow or inset shadow. Focus is a 2px gold outline.
+  glow or inset shadow. Focus is a 2px outline in `--focus-color`: brand yellow in
+  dark, dark amber in light (*amended 2026-12-25*).
 - One rule set in `App.css` draws all three hosts (`.switch-track`, `.modal-switch`, the alert-table
   checkbox), so they can't drift apart again.
 - `--switch-on` is its own token (`tokens.css`). Glass lightened `--brand` to `#ffd23f`, and the

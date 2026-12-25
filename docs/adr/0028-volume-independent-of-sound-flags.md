@@ -47,7 +47,7 @@ precedence decisions consult instead of the raw flag:
   the down sound is audible, so a muted cut-off cannot outrank an opted-in blocked alert.
 
 *Amended 2026-12-25:* there are four `*_sound` flags (`country_sound` is new), and the rule covers all of them. The
-cut-off gate is in `owedAlerts` now (ADR-0054). Settings shows a warning above the alert switches when
+cut-off gate is in `owedAlerts` now (ADR-0054). Settings shows a warning directly below the alert switches when
 nothing would tell the user about an outage, volume 0 included.
 
 `store::normalize_alerts` keeps only the clamp to `0..=100` (`models::clamp_volume`, renamed from

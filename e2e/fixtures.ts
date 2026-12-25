@@ -64,7 +64,7 @@ export const CONFIG: Config = {
   noncritical_interval_secs: 60,
   timeout_ms: 5000,
   ip_providers: [],
-  down_notify: false,
+  down_notify: true, // off, the main window warns about it and moves the lists down
   down_sound: false,
   up_notify: false,
   up_sound: false,

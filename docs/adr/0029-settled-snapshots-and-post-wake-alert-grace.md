@@ -102,6 +102,8 @@ alerted before the sleep); down→up one "Recovered".
 - **The comparison is with what the user was last told** (ADR-0054), so `pendingRef` and
   `diffAgainstBaseline` are gone. An alert that the sleep interrupted is still owed. The four wake cases
   above are the same.
+- **The launch opens the same window.** Qanary can start at login before the network is up. An outage that is
+  real at the end of the window is the silent start.
 - The timer that closes the window does not depend on the 120 s backoff, which is gone (ADR-0014). It is
   there because the next probe can still be a full interval away.
 

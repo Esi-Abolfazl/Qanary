@@ -81,6 +81,11 @@ Save/Cancel buttons (Save persists probe intervals, providers, alerts, system to
 the config file IO). Keeping the card out of the form avoids implying the user must press
 Save for an export/import to "stick".
 
+*Amended 2026-12-25:* the Config card is the third card in Settings, after Alerts and Appearance, and sits
+inside the form element. Export, Import and Reset still take effect at once and are not governed by Save.
+The confirmation below now reads "This replaces your current setup with the imported file: all lists,
+services and settings. You can't undo this."
+
 Export shows a save-file dialog defaulting to `qanary-config.json`; on a path being returned,
 calls `api.exportConfig(path)` and shows inline feedback (success in neutral-green, failure in
 alarm-red — success is intentionally not styled as an error).

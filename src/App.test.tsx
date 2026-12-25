@@ -1041,7 +1041,7 @@ describe("App", () => {
 
       await user.click(screen.getByRole("button", { name: /reset to defaults/i }));
       expect(screen.getByText("Reset to defaults?")).toBeInTheDocument();
-      await user.click(screen.getAllByRole("button", { name: /^cancel$/i })[0]);
+      await user.click(within(screen.getByRole("dialog", { name: "Reset to defaults?" })).getByRole("button", { name: "Cancel" }));
       expect(api.resetConfig).not.toHaveBeenCalled();
       expect(screen.getByRole("button", { name: /reset to defaults/i })).toBeInTheDocument();
     });
@@ -1054,7 +1054,7 @@ describe("App", () => {
       await heroAction(user, /^settings$/i);
 
       await user.click(screen.getByRole("button", { name: /reset to defaults/i }));
-      await user.click(screen.getByRole("button", { name: /yes, reset/i }));
+      await user.click(screen.getByRole("button", { name: "Reset everything" }));
       expect(api.resetConfig).toHaveBeenCalledTimes(1);
     });
   });
@@ -1125,7 +1125,7 @@ describe("App", () => {
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: /import config\?/i })).toBeInTheDocument(),
     );
-    expect(screen.getByText(/overwrite and clear/i)).toBeInTheDocument();
+    expect(screen.getByText(/replaces your current setup/i)).toBeInTheDocument();
     expect(api.importConfig).not.toHaveBeenCalled();
 
     // Confirm → importConfig fires with the picked path.

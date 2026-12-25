@@ -70,6 +70,8 @@ the batch. ADR-0054 owns what a batch is compared with. In the text above:
 
 - `pendingRef`, `cutOffEdge`, `allDown`, `allUp` and "stays pending" describe the old queue. A rank that
   loses is now still owed, because the user was not told.
+- An outage message that would name a list that still works waits, up to the 12 s cap, for a check made after
+  the outage (ADR-0054).
 - The quiet period starts again when what is owed changes, not on each edge. When nothing is owed any
   more, the batch is dropped.
 - One batch plays one sound. A change of exit country is added to a banner that is already due.

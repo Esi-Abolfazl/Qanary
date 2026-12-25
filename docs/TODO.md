@@ -15,7 +15,7 @@
 - [x] Drag & drop reordering for lists, services, and IP provider (change their place/order)
 - [x] Probe interval by list criticality (critical 30s / non-critical 60s defaults, min 10s, editable from Settings) — reframed from "per-service override" (ADR-0017)
 - [x] Network-change-triggered refresh: probe immediately when system network state changes (wifi on/off, ethernet plug, VPN up/down) instead of only on the interval timer. Use interface-change watching (`if-watch`: route socket on macOS, netlink on Linux, `NotifyIpInterfaceChange` on Windows) for wifi/ethernet/tunnel-interface VPNs. Additionally watch the route table (macOS `SCDynamicStore`/`PF_ROUTE`) to catch split-tunnel VPNs that change routes without changing interface IPs. Debounce burst events (~500ms) into a single probe round. (ADR-0018)
-- [x] Export / import config (JSON file picker) — native save/open dialog; Config card at top of Settings (standalone, outside the Save form); import guarded by an overwrite-confirmation modal (ADR-0019)
+- [x] Export / import config (JSON file picker) — native save/open dialog; Config card in Settings (its actions take effect at once, not on Save); import guarded by an overwrite-confirmation modal (ADR-0019)
 - [x] DB/config migration system: versioned schema so each new version's config changes apply automatically for existing users on upgrade — integer `schema_version` + numbered `store::migrate` runner (ADR-0019)
 - [x] Wildcard endpoint probing (`*.host.com` → probe resolved subdomain)
 - [x] Notification sound volume: one level for all alert sounds, slider in the Alerts card. Volume 0 mutes and leaves the Sound toggles alone (ADR-0026, ADR-0028)

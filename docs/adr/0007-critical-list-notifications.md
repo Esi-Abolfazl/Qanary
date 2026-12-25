@@ -41,7 +41,8 @@ _Transition_ concept. Two forces shaped the design:
 - The diff of consecutive snapshots is replaced by ADR-0054. Detection is still in the frontend, in
   `src/utils/alerts.ts`.
 - **Per-service alerts stay out, with one exception the user asks for:** "Tell me when it's back" in the
-  menu of a failing service. It speaks once, then clears itself. It ignores the Back up switches, because
+  menu of a failing service. It speaks once, then clears itself. If the whole service was
+  unreachable when the user asked, it speaks as soon as one of its hosts works. It ignores the Back up switches, because
   the user asked by name. It is in memory only.
 - The alerts need the webview's timers while the window is hidden, so the window sets
   `backgroundThrottling` to `disabled` (`tauri.conf.json`). macOS honours it from version 14.

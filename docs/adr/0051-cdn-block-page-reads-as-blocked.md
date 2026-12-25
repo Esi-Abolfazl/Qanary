@@ -50,8 +50,8 @@ How it works in practice, with tables: [block-check.md](../block-check.md).
 - The latency is the real full-path one of the `HEAD`, because the server did answer.
 - A CDN's block page never counts towards cut off: an HTTPS answer from the CDN proves the internet
   works. It still fails its service and list like any Blocked.
-- The UI uses the existing Blocked colour and rollups. Only the words change: the row and
-  its tooltip name the CDN (`src/utils/reading.ts`).
+- The UI uses the existing Blocked colour and rollups. Only the words change: the tooltip
+  names the CDN, and so does the row on a full-width card (`src/utils/reading.ts`).
 - A challenge page ("Checking your browser"), a plain 403 and any 5xx are not blocks.
 - *Amended 2026-12-25:* the check also works through the system proxy (ADR-0052), because the CDN's page is an answer. The
   memory is also cleared when the system proxy or its switch changes. The round after a WAN IP change comes at

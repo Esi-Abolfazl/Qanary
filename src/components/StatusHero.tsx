@@ -10,7 +10,7 @@ import { OrbIcon, OrbRefresh, type Mood } from "./orbIcons";
 
 // Calm vs urgent microcopy, first match wins. One place so tone stays
 // consistent (and is easy to localize later).
-function heroCopy(snapshot: Snapshot | null): { head: string; sub: Text } {
+function heroCopy(snapshot: Snapshot | null, outageAt: number): { head: string; sub: Text } {
   if (snapshot?.lists.length === 0)
     return { head: "Nothing to watch", sub: ["Add a list to start monitoring."] };
   const services = snapshot?.lists.flatMap((l) => l.services) ?? [];
@@ -29,7 +29,7 @@ function heroCopy(snapshot: Snapshot | null): { head: string; sub: Text } {
       head: snapshot.overall === "red" ? "Something’s wrong" : "Heads up",
       sub:
         down.length > 0
-          ? unreachableText(down.map((l) => l.name), snapshot.lists)
+          ? unreachableText(down.map((l) => l.name), snapshot.lists, outageAt)
           : ["A list is unreachable."],
     };
   }
@@ -137,6 +137,7 @@ function StatusOrb({
 export function StatusHero({
   snapshot,
   now,
+  outageAt,
   icon,
   onRefresh,
   menu,
@@ -147,6 +148,8 @@ export function StatusHero({
 }: {
   snapshot: Snapshot | null;
   now: number;
+  /** When the newest list outage was seen: "still works" needs a newer reading. */
+  outageAt: number;
   icon: StatusIcon;
   onRefresh: () => Promise<void>;
   menu: React.ReactNode;
@@ -162,7 +165,7 @@ export function StatusHero({
   // describing the last measurement meanwhile, or it would flash "Everything's reachable".
   const measuredRef = useRef<Snapshot | null>(null);
   if (snapshot && isSettled(snapshot)) measuredRef.current = snapshot;
-  const copy = heroCopy(snapshot?.settled ? (measuredRef.current ?? snapshot) : snapshot);
+  const copy = heroCopy(snapshot?.settled ? (measuredRef.current ?? snapshot) : snapshot, outageAt);
 
   // Gray + pulse while a round of probes is in flight (startup, refresh, a network change). That is
   // exactly an unsettled snapshot. Re-checking one site by clicking its name marks only that row

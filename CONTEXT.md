@@ -143,7 +143,7 @@ country name, 2-letter code, and flag emoji. Resolved by the WAN task (try IP pr
 order, then geolocate), on a slower cadence than Service probes and immediately on a
 network/VPN change, a proxy change, or a List that goes down or comes back. Must reflect the **current**
 route at check time (the system proxy's when it is used, ADR-0052): a stale IP after a network change is a
-defect.
+defect. It names the IP provider that answered, because two providers can see two different exits.
 _Avoid_: local IP, endpoint address (WAN info is the outward-facing egress IP, not an Endpoint's host)
 
 **Service probe task**:
@@ -184,8 +184,15 @@ _Avoid_: glob, pattern, apex (the apex is the bare domain, which is what this av
 **Probe round**:
 Everything measured since the last Checking paint: launch, Refresh, a config edit or a network change starts
 one. It is over when the snapshot is **settled** (no Endpoint is `checking`). A result from an older round
-is dropped (ADR-0031). A re-check of one Service or List is not a round.
+is dropped (ADR-0031). A re-check of one Service or List is not a round. When network changes have kept the
+snapshot unsettled for 30 s, a further one starts a sweep, not a round (ADR-0014).
 _Avoid_: cycle, refresh (Refresh is one way to start it)
+
+**Sweep**:
+Every Service and the WAN probed at once with no Checking paint, in the same round. Sent when the internet is
+back, when a List goes down outside a round, when a new WAN IP needs the block pages read again, and at the
+30 s ceiling (ADR-0014).
+_Avoid_: refresh, round (a sweep never paints Checking)
 
 **Confirm probe**:
 The second probe, about 2 s later, before a scheduled failure of a working Endpoint is shown. Only its

@@ -156,7 +156,7 @@ export function Settings({
   onImport,
   onResetConfig,
   updater,
-  banners = "unknown",
+  banners,
 }: {
   config: Config | null;
   open: boolean;
@@ -169,7 +169,7 @@ export function Settings({
   onResetConfig: () => void;
   updater: Updater;
   /** Whether macOS shows our notifications. */
-  banners?: BannerPermission;
+  banners: BannerPermission;
 }) {
   const [slots, setSlots] = useState<ProviderSlot[]>(() => toSlots([]));
   // Probe intervals held as strings while editing; parsed + floored (≥10) on Save.
