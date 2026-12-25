@@ -1,6 +1,6 @@
 # 0017. Probe interval keyed by list criticality, not per service
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 (backoff removed)
 - **Date:** 2026-06-26
 - **Deciders:** Esi
 
@@ -27,6 +27,7 @@ per-Service probe-task rewrite (ADR-0014) reads that base once per cycle.
   `min=10`), never from the lists themselves.
 - Backoff/jitter (ADR-0014) are untouched — only the `base` selection changes; the 120s
   `BACKOFF_CEILING` still caps a backed-off 60s base.
+  *Amended 2026-12-25:* the backoff is removed (ADR-0014). A failing Service keeps its base interval.
 
 ## Alternatives considered
 

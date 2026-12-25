@@ -1,6 +1,6 @@
 # 0018. Network-change-triggered refresh via SCDynamicStore (macOS) + if-watch
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 (DNS and proxy keys, client rebuild, `if-watch` facts)
 - **Date:** 2026-06-26
 - **Deciders:** Esi-Abolfazl
 
@@ -33,6 +33,18 @@ Add a `netwatch` background module (`src-tauri/src/netwatch.rs`) that fires the 
 - Calls the **same `trigger` path** as the manual refresh button (`emit_checking` + `probe_now.send`),
   reusing all existing probe/rollup logic without any consumer changes.
 - Spawns once in `lib.rs::setup`, after `spawn_wan_task`, via `netwatch::spawn_netwatch_task`.
+
+*Amended 2026-12-25:*
+
+- The macOS watcher also has the keys `State:/Network/Global/DNS` and `State:/Network/Global/Proxies`.
+  A new DNS server or a proxy switch changes what is reachable with no address change.
+- The trigger is `commands::refresh_in_background`. Before the round it rebuilds the HTTP clients
+  (ADR-0052) and clears the block memory (ADR-0051).
+- **Correction:** `if-watch` 3 does not poll on macOS. It is event-driven there too, but sees address
+  changes only. Layer 2 is still needed, for routes, DNS and the proxy. Where this ADR says "~10 s" or
+  "polling" about `if-watch`, read it with this correction.
+- `if-watch` first reports every address that is already there. On macOS these events are discarded, so
+  launch probes once. On Linux and Windows they cannot be told from real events, and launch probes twice.
 
 Two detection layers feed the debounce channel:
 

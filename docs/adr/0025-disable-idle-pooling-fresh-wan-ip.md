@@ -1,6 +1,6 @@
 # 0025. Disable idle HTTP connection pooling so WAN IP is fresh after a network change
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 (a set of clients, rebuilt)
 - **Date:** 2026-07-15
 - **Deciders:** Esi-Abolfazl
 
@@ -37,6 +37,10 @@ pure function, `next_wan_delay(last_ok: bool) -> Duration`, returning the existi
 literal) on failure — unit-tested for both branches. The prior behavior of leaving the last
 known IP on screen when a fetch returns `None` is unchanged; only the *wait* before the next
 attempt changes.
+
+*Amended 2026-12-25:* the shared client is now a set of clients in `src-tauri/src/clients.rs`. Pooling is off in one
+place for all of them (`http`). The set is rebuilt on a network change, which this ADR rejected below. The
+reason is not stale sockets: the system proxy is read only when a client is built (ADR-0052).
 
 ## Alternatives considered
 

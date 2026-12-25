@@ -1,6 +1,6 @@
 # 0028. `notify_volume` is a level, not a mute switch — audibility moves into `soundAudible`
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 (a fourth sound flag)
 - **Date:** 2026-07-29
 - **Deciders:** Esi
 
@@ -45,6 +45,10 @@ precedence decisions consult instead of the raw flag:
   blocked sound is off *or* muted.
 - `fireBatch`'s cut-off gate counts the cut-off rank as speakable only when the down banner is on or
   the down sound is audible, so a muted cut-off cannot outrank an opted-in blocked alert.
+
+*Amended 2026-12-25:* there are four `*_sound` flags (`country_sound` is new), and the rule covers all of them. The
+cut-off gate is in `owedAlerts` now (ADR-0054). Settings shows a warning above the alert switches when
+nothing would tell the user about an outage, volume 0 included.
 
 `store::normalize_alerts` keeps only the clamp to `0..=100` (`models::clamp_volume`, renamed from
 `snap_volume` now that step 1 leaves nothing to snap) and no longer touches the flags. Settings drops

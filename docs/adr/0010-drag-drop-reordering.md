@@ -1,6 +1,6 @@
 # 0010. Mode-gated drag-reordering with @dnd-kit; save-only commands (no re-probe)
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 (keyboard)
 - **Date:** 2026-06-23
 - **Deciders:** Esi-Abolfazl
 
@@ -87,4 +87,5 @@ cosmetic reorder.
 ### Follow-ups:
 
 - Cross-list service moves (deferred above) if the need arises.
-- Touch/keyboard drag tuning beyond dnd-kit defaults (currently desktop-mouse only).
+- ~~Keyboard reordering.~~ *Amended 2026-12-25:* done for lists, services and IP providers (`KeyboardSensor`).
+- Touch drag tuning beyond dnd-kit defaults.

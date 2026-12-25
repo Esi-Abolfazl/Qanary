@@ -1,6 +1,6 @@
 # 0023. Notify when a critical list goes fully blocked (TLS interception), opt-in
 
-- **Status:** accepted; fully blocked ignores TCP-only endpoints since ADR-0048
+- **Status:** accepted; fully blocked ignores TCP-only endpoints since ADR-0048; amended 2026-12-25 (mechanism and wording: ADR-0054)
 - **Date:** 2026-06-27 (revised 2026-07-15: scope changed from non-critical to critical lists)
 - **Deciders:** Esi-Abolfazl
 
@@ -28,7 +28,7 @@ visible in the UI, and alerting on them is noise.
 A `blocked_notify` boolean flag on `Config` (`#[serde(default = "default_true")]`, default
 on, no schema migration needed). When enabled, a **critical** list transitioning into
 *fully blocked* — every service has at least one endpoint and every endpoint's state is
-`"blocked"` — fires a "Blocked" notification (title: "Blocked", body: "X appears blocked.")
+`"blocked"` — fires a "Blocked" notification (its text is in `buildMessage`, `src/utils/alerts.ts`)
 and plays a sound (the down sound asset is reused — no new asset — gated by its own
 `blocked_sound` flag).
 
@@ -53,9 +53,14 @@ flips `all_down` and fires the existing "Recovered" alert (gated by `up_notify`/
 A "Blocked list" row sits in the Settings **Critical-list alerts** grid with Notify and
 Sound checkboxes, with an amber status dot (red = Outage, green = Recovery).
 
-The `blocked_notify` flag benefits from ADR-0022's confirm-before-flip FSM: a Service only
-shows as `blocked` after K consecutive failing probes, so the blocked alert inherits the
-same de-flap guarantee and will not fire on a single transient interception event.
+*Amended 2026-12-25:*
+
+- The edge detectors and the `pendingRef` batch named above are gone. ADR-0054 has the comparison that
+  replaces them. The precedence and the fall-back to "down" (`effectiveDir`) are unchanged.
+- One outage announces Blocked once. A filtered list that flaps between down and blocked is silent after
+  that, until it recovers.
+- In Settings the row is "Blocked", in the card "Alerts".
+- The de-flap guarantee came from ADR-0022, which was reverted. The confirm probe in ADR-0014 gives it now.
 
 ## Alternatives considered
 
@@ -76,7 +81,7 @@ same de-flap guarantee and will not fire on a single transient interception even
 ## **Positive:**
 
 - Interception/filtering of a critical list is now distinguishable from an ordinary outage,
-  within K probe rounds (ADR-0022).
+  within one probe round.
 - No schema migration: `blocked_notify` is additive with `serde(default = "default_true")`.
 - Detection stays in the frontend, reusing endpoint states already in the snapshot — no new
   network round-trips or backend contract changes.
@@ -89,7 +94,8 @@ same de-flap guarantee and will not fire on a single transient interception even
   contract risk. If a backend field is added later, it is strictly additive.
 - Precedence is batch-window-local: if a list goes all-down via `down` endpoints in one
   window ("Outage" fires) and turns fully-blocked in a later window, "Blocked" fires as a
-  second notification. This is intended — the state genuinely changed to a more specific one.
+  second notification. This is intended: the state changed to a more specific one. *Amended 2026-12-25:* this
+  happens at most once per outage (ADR-0054).
 
 ## **Follow-ups:**
 

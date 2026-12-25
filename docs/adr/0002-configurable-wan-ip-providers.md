@@ -1,7 +1,7 @@
 # ADR 0001 — Configurable WAN IP providers + separate geolocation
 
 **Date:** 2026-06-17  
-**Status:** Accepted
+**Status:** Accepted; amended 2026-12-25 (foreign providers first, system proxy, kept country)
 
 ## Context
 
@@ -39,6 +39,17 @@
    markdown links, `https://`, `www.`, `*.`, `/*`, trailing slashes — into a clean
    `host` or `host/path`. Used in both Settings (providers) and AddServiceForm (service hosts).
 
+*Amended 2026-12-25:*
+
+- The defaults (`default_ip_providers` in `models.rs`) start with the foreign providers. The `.ir`
+  ones come last, for when the foreign ones are filtered. With an `.ir` provider first, a VPN that sends
+  `.ir` sites direct made the header show the Iranian IP. The cost is up to 4 s for each filtered
+  provider. A saved list moves to the new order only when it equals the old default (ADR-0019).
+- The lookup follows the system proxy (ADR-0052).
+- When the same IP comes back and its country lookup fails, the known country stays (`keep_country`).
+- The lookup also runs when a list goes down or comes back. A VPN on the router changes the IP with no
+  network event on this computer.
+
 ## Alternatives considered
 
 - **JSON endpoints + configurable field name** — more config surface for no gain; plain-text
@@ -50,7 +61,8 @@
 
 ## Consequences
 
-**+** IP reported matches what online scanners show, independent of proxy/VPN egress.  
+**+** IP reported matches what online scanners show on the same route. *Amended 2026-12-25:* it is not
+independent of the route: with a split tunnel, or a proxy that ADR-0052 does not cover, it can differ from the browser.  
 **+** User can reorder or replace providers without touching code.  
 **+** Graceful fallback: a provider returning non-IP text is skipped; geo failure still shows the IP.  
 **−** Two HTTP round-trips per WAN refresh instead of one.  

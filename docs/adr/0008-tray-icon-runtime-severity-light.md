@@ -1,6 +1,6 @@
 # 0008. Tray icon as a runtime-rendered Severity light, detection still frontend-side
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 (left click)
 - **Date:** 2026-06-22
 - **Deciders:** Esi-Abolfazl
 
@@ -14,7 +14,7 @@ fully down.
 
 The Rust backend already computes `overall Severity` on every probe cycle
 (`probe::overall_severity`). ADR-0007 left Transition detection in the TypeScript
-frontend (`src/utils/transitions.ts`) and noted that a backend move should happen
+frontend (now `src/utils/alerts.ts`, ADR-0054) and noted that a backend move should happen
 "when tray lands" — but only if the tray needed background notification support, which
 was not requested here.
 
@@ -40,6 +40,9 @@ The tray context menu provides three actions: Show / Hide (toggle the main windo
 Refresh now (spawn a probe cycle), and Quit. Left-clicking the tray icon also toggles
 the window. Closing the window hides it to the tray rather than quitting; the probe
 loop continues running in the background.
+
+*Amended 2026-12-25:* a left click hides the window only when it is in front. A window behind others, or on another
+Space, comes to the front (`icon_clicked` in `tray.rs`). The menu item Show / Hide still only toggles.
 
 Transition detection remains in the TypeScript frontend. The tray consumes only
 `snapshot.overall` (a `Severity` value), which is already available from the backend.

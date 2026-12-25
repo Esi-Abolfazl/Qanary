@@ -1,6 +1,6 @@
 # 0019. Versioned config schema + JSON export/import via native file picker
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 (schema 2, import details)
 - **Date:** 2026-06-27
 - **Deciders:** Esi-Abolfazl
 
@@ -32,6 +32,10 @@ New settings added as `#[serde(default)]` fields do **not** need a schema bump â
 the default automatically. A bump + migration step is only needed for structural reshapes
 (renames, field restructuring, type changes) that serde cannot handle on its own.
 
+*Amended 2026-12-25:* `CURRENT_SCHEMA` is 2. A step is also right for a changed default that is already written in
+saved files, because serde fills only missing fields. Step 1â†’2 is the first: it reorders the IP providers,
+and only when the saved list equals the old default exactly (ADR-0002). An edited list keeps its order.
+
 ### 2. Numbered migration runner in `store::migrate`
 
 `pub fn migrate(cfg: &mut Config)` loops while `cfg.schema_version < CURRENT_SCHEMA`,
@@ -56,6 +60,8 @@ picked path via `store::save`.
 - Replaces `state.config`, saves to the real config path, `emit_checking`, `respawn_tasks`.
 - Returns the migrated `Config` (mirrors `reset_config`; does NOT use `mutate` because
   validation + migration must happen before the state swap).
+- *Amended 2026-12-25:* the swap goes through `mutate` now (ADR-0030), after the validation. The import keeps this
+  copy's `last_changelog_version` (ADR-0016).
 
 ### 4. File picker via `tauri-plugin-dialog`
 
@@ -117,7 +123,9 @@ reset to defaults.
 - A confirmation modal guards the destructive import (full overwrite), so an accidental file
   pick or wrong file can be backed out before any data is replaced.
 - The new `schema_version` field is forward-compatible: an old binary silently ignores the
-  unknown field; the file still loads (though the migration step won't run).
+  unknown field; the file still loads (though the migration step won't run). *Amended 2026-12-25:* true only for
+  versions from before ADR-0030. A later version moves a file with a newer schema aside and starts from
+  the defaults, so going back from schema 2 to 1.1.1 does that.
 
 ### Negative / accepted trade-offs:
 

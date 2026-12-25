@@ -1,6 +1,6 @@
 # 0014. Per-Service probe tasks with Status deltas
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 (no failure backoff, a confirm probe)
 - **Date:** 2026-06-25
 - **Deciders:**
 
@@ -41,6 +41,8 @@ Supporting pieces:
   at 16× the base and a hard 120 s ceiling); jitter adds a small ±12.5% spread so tasks
   de-correlate. Jitter draws entropy from the system clock's nanosecond field rather than
   adding a `rand` dependency.
+  *Amended 2026-12-25:* the backoff is gone. The interval is `jitter(base)`, and a failing Service keeps its base
+  interval. See the amendment below.
 - A **supervisor** (`respawn_tasks`) aborts all live task handles and spawns a fresh set on
   startup and after every config mutation. Handles are owned solely in `AppState.tasks`.
 - A `tokio::sync::broadcast` **"probe now"** signal, fired by `refresh_now` (the manual
@@ -55,6 +57,19 @@ The snapshot `Mutex` is never held across an `.await`: each task probes with no 
 then takes the lock only for the synchronous replace-service + recompute-rollup + clone, and
 drops it before emitting.
 
+*Amended 2026-12-25:* probe accuracy.
+
+- **No failure backoff.** A failing Service is the one the user waits for, and an outage can end with
+  no network event on this computer. The backoff hid a recovery for up to 120 s.
+- **Cut off clears:** one "probe now" signal re-checks everything, with no Checking paint.
+- **Confirm probe.** When a scheduled probe fails an Endpoint that is shown as working, the task waits
+  2 s (`CONFIRM_DELAY`), probes again, and publishes only the second result. There is no confirm when the
+  Endpoint shows Checking (launch, Refresh, network change, one-off check): nothing would flip, and the
+  user waits for the answer.
+- **History.** ADR-0022 had confirm-before-flip and was reverted. No reason for the revert is recorded.
+  That plan held the shown state until K failed probes in a row, each a full interval apart, and slowed
+  the probes of healthy Services. This one adds about 2 s and one probe.
+
 ## Alternatives considered
 
 - **Just parallelise the round (concurrent `probe_all`)** — rejected. It removes the
@@ -66,6 +81,7 @@ drops it before emitting.
 - **Flat interval, no backoff/jitter** — rejected. The requester chose to re-introduce
   backoff (so a persistently-down Service is probed less aggressively) and jitter (so tasks
   don't all fire in lockstep).
+  *Amended 2026-12-25:* the backoff half of this is reversed, see above. The jitter stays.
 - **Add the `rand` crate for jitter** — rejected as over-reach for a de-correlation spread;
   clock-nanosecond entropy is dependency-free and good enough. (Upgrade path noted in code.)
 
@@ -87,7 +103,9 @@ drops it before emitting.
   every config mutation). Acceptable because mutations are rare and user-driven; per-Service
   task diffing is deferred until respawn churn is ever shown to matter.
 - Backoff + jitter add a small amount of per-task cadence state (the task-local failure
-  streak). The backoff ceiling caps how far a flapping Service can drift.
+  streak). The backoff ceiling caps how far a flapping Service can drift. *Amended 2026-12-25:* no longer true.
+  The cost is now more probes while a Service fails, and an outage found by the timer shows 2 s plus one
+  probe later.
 - The shared semaphore is acquired at Endpoint granularity, so a Service with many Endpoints
   can briefly hog permits and slow others' progress (total in-flight sockets stay ≤ 8).
   Acceptable at current List sizes; a per-Service permit cap is the upgrade path if
@@ -95,7 +113,6 @@ drops it before emitting.
 
 ## **Follow-ups:**
 
-- Network-change-triggered re-probe (netwatch) is explicitly out of scope — separate future
-  work.
+- ~~Network-change-triggered re-probe (netwatch).~~ Done in ADR-0018.
 - Consider per-Service task diffing on config mutation if respawn churn becomes a problem.
 - Consider a per-Service permit cap if Endpoint-granularity semaphore starvation appears.

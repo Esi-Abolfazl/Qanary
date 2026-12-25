@@ -1,6 +1,6 @@
 # 0051. A CDN's block page (Cloudflare, Akamai) reads as Blocked: opt-in, asked once per IP
 
-- **Status:** accepted (2026-11-07, by the project owner); amended 2026-11-07 (1.1.1: a global switch with a per-service override)
+- **Status:** accepted (2026-11-07, by the project owner); amended 2026-11-07 (1.1.1: a global switch with a per-service override); amended 2026-12-25 (system proxy)
 - **Date:** 2026-10-04
 - **Deciders:** Sajjad (proposed), Esi-Abolfazl (accepted)
 
@@ -50,9 +50,11 @@ How it works in practice, with tables: [block-check.md](../block-check.md).
 - The latency is the real full-path one of the `HEAD`, because the server did answer.
 - A CDN's block page never counts towards cut off: an HTTPS answer from the CDN proves the internet
   works. It still fails its service and list like any Blocked.
-- The UI uses the existing Blocked colour and rollups. Only the tooltip changes: "Blocked by
-  Cloudflare — the site answered but refused your IP (a VPN or proxy often causes this)".
+- The UI uses the existing Blocked colour and rollups. Only the words change: the row and
+  its tooltip name the CDN (`src/utils/reading.ts`).
 - A challenge page ("Checking your browser"), a plain 403 and any 5xx are not blocks.
+- *Amended 2026-12-25:* the check also works through the system proxy (ADR-0052), because the CDN's page is an answer. The
+  memory is also cleared when the system proxy or its switch changes.
 
 ## Alternatives considered
 

@@ -1,6 +1,6 @@
 # 0027. One alert per settled probe round — cut-off outranks blocked outranks outage
 
-- **Status:** accepted; the `all_down` masking it mentions is fixed by ADR-0048
+- **Status:** accepted; the `all_down` masking it mentions is fixed by ADR-0048; amended 2026-12-25 (the edge queue is replaced by ADR-0054, the ranking stays)
 - **Date:** 2026-07-27
 - **Deciders:**
 
@@ -65,6 +65,15 @@ straggling probe wave lands at most one timeout behind the previous one; that co
 honest input, and a hard-coded 4s would be a silent duplicate of it. Alerts consequently
 describe settled round state, never a mid-round partial.
 
+*Amended 2026-12-25:* this ADR still owns the ranking, the rule that a muted rank outranks nothing, and the timing of
+the batch. ADR-0054 owns what a batch is compared with. In the text above:
+
+- `pendingRef`, `cutOffEdge`, `allDown`, `allUp` and "stays pending" describe the old queue. A rank that
+  loses is now still owed, because the user was not told.
+- The quiet period starts again when what is owed changes, not on each edge. When nothing is owed any
+  more, the batch is dropped.
+- One batch plays one sound. A change of exit country is added to a banner that is already due.
+
 ## Alternatives considered
 
 - **A sticky gate on the inline cut-off fire path (~3 lines).** Cheapest option, but it only
@@ -108,8 +117,9 @@ describe settled round state, never a mid-round partial.
 
 ## **Follow-ups:**
 
-- The wildcard-`Reachable` `all_down` masking follow-up from ADR-0024 remains open.
+- ~~The wildcard-`Reachable` `all_down` masking follow-up from ADR-0024.~~ Fixed by ADR-0048.
 - Confirm-before-flip / probe accuracy (`docs/TODO.md`) is untouched. The debounce incidentally
   suppresses a *cut-off* flicker but is not a general flip-confirmation mechanism.
+  *Amended 2026-12-25:* the backend now confirms a failure before it shows it (ADR-0014).
 - A backend round-complete signal would let the frontend stop inferring settle from silence,
   removing the 12s cap and the large-`timeout_ms` edge case.

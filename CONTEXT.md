@@ -17,9 +17,12 @@ _Avoid_: host (bare), target, address
 
 **Endpoint state**:
 The probe result for a single Endpoint: `up` / `reachable` / `blocked` / `down` / `checking`.
-`blocked` = TCP connected but HTTPS failed (likely interception).
-`reachable` (blue) = TCP-only confirmation, HTTPS deliberately skipped — used for
-Wildcard endpoints, whose synthesised subdomain would falsely fail TLS. No latency recorded.
+`blocked` = on port 443, TCP connected but HTTPS failed (likely interception), or a CDN refused the IP
+with its own block page (ADR-0051).
+`reachable` (blue, "TCP only") = TCP connected and HTTPS is not confirmed: a Wildcard endpoint, where
+HTTPS is skipped, or a port other than 443 that does not answer HTTPS (ADR-0021). No latency recorded.
+Through the system proxy there is no TCP step, and a failure is always `down` (ADR-0052).
+A failing Endpoint also carries a **reason** (`FailReason` in `models.rs`) or the CDN's name.
 _Avoid_: status
 
 **Service state**:
@@ -27,7 +30,7 @@ The Service's displayed dot, computed **worst-wins** over its Endpoint states wi
 precedence `down > blocked > checking > up > reachable`. Reuses the Endpoint-state palette
 (green/blue/orange/red/grey). `reachable` is a non-failure ranked below `up`: a single
 fully-verified `up` Endpoint shows the Service green; blue shows only when *every* Endpoint
-is `reachable` (TCP-only wildcards). A Service is **fully failing** when its Endpoints are
+is `reachable` (TCP-only). A Service is **fully failing** when its Endpoints are
 **disconnected**: none `up`, none `checking`, at least one `blocked` or `down`. A TCP-only
 `reachable` Endpoint counts for neither side (ADR-0048).
 _Avoid_: health, grade, severity (reserve "severity" for the overall app traffic light)
@@ -38,16 +41,22 @@ its Endpoints, across every Service, are disconnected (health = red).
 _Avoid_: group, category
 
 **Severity**:
-The overall app-level traffic light: `green` / `red` (binary). Red when any List is
-all_down. Distinct from per-Service health.
+The overall app-level traffic light: `green` / `yellow` / `red`. Red when a **critical** List is
+all_down or the app is Cut off. Yellow when only non-critical Lists are all_down. Distinct from
+per-Service health: a failing Service in a working List leaves it green, and the hero says so in words.
 _Avoid_: status, health
 
 **Transition**:
-A change in a **critical** List's `all_down` between two consecutive snapshots:
-`false→true` is an **outage**, `true→false` is a **recovery**. Feeds the outage/recovery
-notification + sound, subject to Alert batch precedence. Non-critical Lists and per-Service flips
-do not transition. (No longer the *only* notification event — see Blocked-list alert, Cut-off alert.)
+A change in a **critical** List's `all_down`: `false→true` is an **outage**, `true→false` is a
+**recovery**. An alert is not fired by the Transition itself but by the difference with what the user was
+Last told. Non-critical Lists and per-Service flips do not alert, except for a Back alert.
 _Avoid_: change, flip, event (when you mean this specific critical-List crossing)
+
+**Last told**:
+What the user last heard from an alert, or already knew when Qanary first measured it (`Told` in
+`alerts.ts`). An alert is **owed** when a settled snapshot differs from it, so an outage that ends before
+its alert has no recovery alert. An alert whose switches are off still counts as told (ADR-0054).
+_Avoid_: baseline (that is the last settled snapshot), pending
 
 **Fully blocked**:
 A List with at least one `blocked` Endpoint and every other Endpoint `blocked` or TCP-only
@@ -59,9 +68,9 @@ _Avoid_: all-blocked, censored (when you mean this exact rollup)
 
 **Cut off**:
 The app-wide situation where **no Service anywhere has a verified `up` Endpoint** — every
-Service is failing (`blocked`/`down`) or wildcard-`reachable`-only, with at least one real
-`blocked`/`down`. Means "you can't reach anything" (total censorship cut-off, or wifi off
-where a local proxy/VPN still completes the TCP handshake so failures read `blocked` not
+Service is failing (`blocked`/`down`) or TCP-only `reachable`, with at least one real
+`blocked`/`down`. A CDN's block page does not count as failing here: its answer proves the internet
+works. Means "you can't reach anything" (total censorship cut-off, or wifi off where a local proxy/VPN still completes the TCP handshake so failures read `blocked` not
 `down`). Forces overall Severity `red` and a distinct "offline" hero headline, overriding the
 per-Endpoint `blocked`/`down` distinction (meaningless when nothing is reachable). Distinct
 from **Fully blocked** (one List, TLS-intercepted) — Cut off is the whole app and admits
@@ -69,51 +78,65 @@ from **Fully blocked** (one List, TLS-intercepted) — Cut off is the whole app 
 _Avoid_: offline (bare — the copy word, not the rule), all-down (that is the per-List rollup)
 
 **Cut-off alert**:
-The notification + sound fired when the app enters **Cut off** (`false→true`), with fixed
-app-wide copy ("You're offline") rather than any List name. Gated by the same opt-in as the
-outage alert (`down_notify` / `down_sound`) — no setting of its own. Outranks the outage and
-Blocked-list alerts: when Cut off holds, naming individual Lists is redundant noise, so only
-this alert speaks (see Alert batch).
+The notification + sound owed when the app is **Cut off** and the user was not told yet, with fixed
+app-wide copy ("You're offline") rather than any List name. Gated by the same switches as the outage
+alert (`down_notify` / `down_sound`, the "Down or offline" row in Settings): it has no setting of its own.
+Outranks every other alert: when Cut off holds, naming individual Lists is redundant noise, so only this
+alert speaks (see Alert batch).
 _Avoid_: offline notification (bare), total-outage alert ("Total outage" is the *outage* alert's
-all-critical-Lists copy, a different event)
+copy when no List has an `up` Endpoint, a different event)
 
 **Alert batch**:
 The single alert the app emits per **settled** probe round. Because Status deltas arrive
-per-Service, one round produces a spray of Transitions, Fully-blocked crossings and possibly a
-Cut-off crossing at different instants; batching waits for the round to go quiet, then speaks
-once at the highest severity that holds — **Cut-off alert > Blocked-list alert > outage**. A rank
-that loses stays pending rather than being dropped, so an outage outlived by the Cut off is still
-announced once Cut off clears. A rank the user has muted cannot outrank anything — it falls
-through to the next audible one. A later round may still escalate (a round that only had an
-outage, followed by one that reaches Cut off, alerts twice — the second is new information).
+per-Service, one round's changes land at different instants; batching waits for the round to go quiet,
+then speaks once at the highest rank that is owed: **Cut-off alert > Blocked-list alert > outage**
+(ADR-0027). A rank that loses is still owed, because the user was not told, so an outage that outlives the
+Cut off is announced once Cut off clears. A rank the user has muted cannot outrank anything: it falls
+through to the next audible one. A later round may still escalate (an outage, then Cut off, alerts twice:
+the second is new information). When nothing is owed any more, the batch is dropped.
 _Avoid_: alert window, debounce, throttle (those describe the timing mechanism, not the rule)
 
 **Blocked-list alert**:
-An opt-in notification (toggle `blocked_notify`, default on) fired when a **non-critical** List
-transitions into **Fully blocked**. Has its own sound toggle (`blocked_sound`, default on) that
-reuses the down sound asset. Critical Lists are excluded — they
-already alarm via the `all_down` Transition. Down-direction only (no blocked-recovery alert).
-Exists because a non-critical List going fully blocked is a real "you're being filtered" signal,
-whereas the same List going fully `down` is usually local-connectivity noise kept silent.
+An alert (`blocked_notify` and `blocked_sound`, both default on, the down sound asset) owed when a
+**critical** List is **Fully blocked**. It speaks instead of the plain outage alert. With both switches
+unable to reach the user it falls back to the outage alert. Once per outage: the way back from blocked to
+down is not news. No recovery alert of its own: the List's ordinary recovery covers it. Non-critical Lists
+never alert (ADR-0023).
 _Avoid_: blocked notification (bare), outage (reserve outage for the critical-List Transition)
+
+**Exit country alert**:
+An alert (`country_notify` default on, `country_sound` default off) owed when the WAN info's country is
+known and differs from the last known one: often a VPN that dropped. It is added to a banner that is
+already due, so an outage stays one notification.
+_Avoid_: IP change alert (a new IP in the same country says nothing), VPN alert
+
+**Back alert**:
+The one-shot "Tell me when it's back" the user sets on one failing Service. It speaks once when that
+Service is `up` or `reachable` again, ignores the recovery switches, and lives in memory only (ADR-0007).
+_Avoid_: per-service alert (there is no standing one), recovery (reserve it for the critical-List
+Transition)
+
+**Recent changes**:
+The view of what dropped or came back since launch, with how long it lasted. In memory only, never saved
+or exported (ADR-0055).
+_Avoid_: log, history file, uptime
 
 **Notification volume**:
 The single output level applied to every alert sound the app plays (`down.mp3`, `up.mp3`),
-stored as `notify_volume` — a percentage `0..100` snapped to steps of 25, default 100. `0`
-means off. Attenuates only Qanary's own sound assets; it has no bearing on the native OS
-notification banners (the `*_notify` toggles), which carry no app-controlled audio. Coupled to the
-three sound toggles by one rule — `notify_volume = 0` ⟺ every `*_sound` flag is false — enforced in
-the Backend (`store::normalize_alerts`, on load, import and every settings write) and mirrored in
-Settings for immediate feedback, where the control also reads inert while all three are off.
-The coupling is one-way on volume: 0 clears the flags, but a flag never raises a stored level.
-_Avoid_: sound level, gain, mute (mute is `notify_volume = 0`, not a separate flag)
+stored as `notify_volume`: a percentage `0..100` in steps of 1, default 100. `0` means **muted**.
+Attenuates only Qanary's own sound assets; it has no bearing on the native OS notification banners (the
+`*_notify` toggles), which carry no app-controlled audio. **Independent** of the `*_sound` flags: the
+flags choose which alerts make a sound, the volume chooses how loud, and volume 0 never changes a flag.
+`soundAudible` in `alerts.ts` is the only test for "the user can hear this" (ADR-0028).
+_Avoid_: sound level, gain, mute flag (muted is `notify_volume = 0`, not a separate flag)
 
 **WAN info**:
 The egress identity shown in the header: current public/WAN IP address plus its geolocated
 country name, 2-letter code, and flag emoji. Resolved by the WAN task (try IP providers in
 order, then geolocate), on a slower cadence than Service probes and immediately on a
-network/VPN change. Must reflect the **current** default route at check time — a stale IP
-after a network change is a defect.
+network/VPN change, a proxy change, or a List that goes down or comes back. Must reflect the **current**
+route at check time (the system proxy's when it is used, ADR-0052): a stale IP after a network change is a
+defect.
 _Avoid_: local IP, endpoint address (WAN info is the outward-facing egress IP, not an Endpoint's host)
 
 **Service probe task**:
@@ -147,11 +170,23 @@ literally and shown verbatim in the UI; at probe time the backend swaps the `*` 
 random label (e.g. `<rand>.cursor.sh`) so it tests the wildcard zone's reachability rather
 than the (often dead) apex. One Endpoint, one probe — not an enumeration of subdomains.
 Probed **TCP-only**: the synthesised label rarely matches the zone's TLS cert, so HTTPS is
-skipped — TCP-ok → `reachable` (blue), TCP-fail → `down`; never `blocked`, never latency.
+skipped: TCP-ok → `reachable` (blue), TCP-fail → `down`; never `blocked`, never latency. Always probed
+direct, never through the system proxy.
 _Avoid_: glob, pattern, apex (the apex is the bare domain, which is what this avoids probing)
 
+**Probe round**:
+Everything measured since the last Checking paint: launch, Refresh, a config edit or a network change starts
+one. It is over when the snapshot is **settled** (no Endpoint is `checking`). A result from an older round
+is dropped (ADR-0031). A re-check of one Service or List is not a round.
+_Avoid_: cycle, refresh (Refresh is one way to start it)
+
+**Confirm probe**:
+The second probe, about 2 s later, before a scheduled failure of a working Endpoint is shown. Only its
+result is published (ADR-0014).
+_Avoid_: retry, flip confirmation (the reverted ADR-0022 design)
+
 **Effective interval**:
-The actual sleep a Service probe task waits before its next probe, derived from the
-configured `probe_interval_secs` with backoff (longer while the Service keeps failing) and
-jitter (a small random spread so tasks don't all probe in lockstep).
+The actual sleep a Service probe task waits before its next probe: the List's base interval
+(`critical_interval_secs` or `noncritical_interval_secs`) with jitter (a small random spread so tasks
+don't all probe in lockstep). A failing Service keeps the same interval: there is no backoff.
 _Avoid_: delay, period, cadence (when you mean this computed value)

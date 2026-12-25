@@ -42,6 +42,8 @@ Command invocations are recorded in `window.__INVOKED_CMDS__` for assertions.
 *Amended:* `.github/workflows/verify.yml` now runs `pnpm check`, `test:ui` and `test:rust` on
 every pull request and push to `main`, and `release.yml` calls the same workflow before a build.
 e2e stays local (it drives a system Chrome).
+*Amended 2026-12-25:* that workflow also checks Rust formatting and clippy (warnings fail). On pushes to
+`main` it compiles the backend on Windows and Linux.
 
 **Live event emit:** The `status-update` event channel is not exercised in e2e (emitting
 a Tauri event back through mockIPC requires holding a listener id that crosses the

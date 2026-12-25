@@ -56,8 +56,8 @@ A challenge page ("Checking your browser"), a plain 403, a 5xx error or another 
 a block, and is remembered as clear. If the `GET` gets no answer (a timeout, a dropped route), nothing
 is remembered and the site stays `Up`: the next probe reads again.
 
-A match makes the endpoint `Blocked` with `cause: cloudflare | akamai`. The row's tooltip then says
-"Blocked by Cloudflare — the site answered but refused your IP (a VPN or proxy often causes this)".
+A match makes the endpoint `Blocked` with `cause: cloudflare | akamai`. The row and its
+tooltip then say that the CDN blocked it.
 Colours, counts, list rollups and alerts are the ordinary Blocked ones, with one exception: a CDN's block
 page never counts towards **cut off**. The CDN answered over HTTPS, which proves the internet works.
 The latency shown is the `HEAD`'s, never the `GET`'s.
@@ -67,7 +67,8 @@ The latency shown is the `HEAD`'s, never the `GET`'s.
 `BlockMemory` (`host:port` -> blocked / clear, in memory only) keeps what was found. It is emptied when:
 
 - the **WAN IP changes** (the WAN lookup returns a different IP);
-- the **network changes**: Wi-Fi, Ethernet or a VPN on or off (the network watcher);
+- the **network changes**: Wi-Fi, Ethernet, a VPN, the DNS servers or the system proxy (the network
+  watcher), or the **Use the system proxy** switch;
 - the **internet drops** (the app turns cut off);
 - the app **restarts**;
 
@@ -109,8 +110,8 @@ cost nothing extra, and with the check off nothing changes at all. The normal `H
 |---|---|
 | Decision (`verdict`), memory (`BlockMemory`, `Known`), recogniser (`block_cause`, `cdn_of`), `GET` (`block_page_cause`) | `src-tauri/src/probe.rs` |
 | Clearing on IP change, cut-off | `src-tauri/src/scheduler.rs` (`memory_stale_after_lookup`), `probe.rs` (`note_cut_off`) |
-| Clearing on network change | `src-tauri/src/commands.rs` (`refresh_in_background`) |
+| Clearing on network or proxy change | `src-tauri/src/commands.rs` (`refresh_in_background`, `mutate`) |
 | `check_blocks`, `check_block`, `Config::checks_block` | `src-tauri/src/models.rs`, `src-tauri/src/commands.rs` |
 | The Settings switch | `src/components/Settings.tsx` |
 | The per-service choice and the ? | `src/components/ServiceModal.tsx` |
-| The tooltip | `src/components/ServiceRow.tsx` |
+| The words in the row and the tooltip | `src/utils/reading.ts` |

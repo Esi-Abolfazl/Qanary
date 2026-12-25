@@ -1,6 +1,6 @@
 # 0021. TCP-only "reachable" state for wildcard endpoints
 
-- **Status:** accepted; the rollup rule (`reachable` never counts towards `all_down`) amended by ADR-0048
+- **Status:** accepted; the rollup rule (`reachable` never counts towards `all_down`) amended by ADR-0048; amended 2026-12-25 (custom ports)
 - **Date:** 2026-06-27
 - **Deciders:** Esi-Abolfazl
 
@@ -42,6 +42,11 @@ contributes to a list's `all_down` rollup or the overall Red/Yellow severity.
 
 **Render the blue dot identically to green otherwise** — same breathing animation — so it
 reads as a healthy state, distinguished only by colour and the "TCP only" note.
+
+*Amended 2026-12-25:* `reachable` also covers a port other than 443 where TCP connects but HTTPS does not answer. A
+mail, SSH or plain HTTP server never speaks HTTPS there, and it always read Blocked. So `blocked` means
+port 443 on the direct route, or a CDN block page (ADR-0051). The cost: a filtered HTTPS service on a custom
+port, 8443 for example, reads "TCP only". The rule is `classify` in `probe.rs`.
 
 ## Alternatives considered
 

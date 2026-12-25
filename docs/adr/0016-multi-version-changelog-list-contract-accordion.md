@@ -1,6 +1,6 @@
 # 0016. Multi-version changelog: list contract, accordion modal, on-demand from Settings
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25
 - **Date:** 2026-06-25
 - **Deciders:** Esi-Abolfazl
 
@@ -29,6 +29,12 @@ them. Two edge cases are handled quietly (empty list, no auto-modal):
 
 The existing short-circuit (when running == last-seen, return early without re-saving) is
 preserved so the modal fires exactly once per version.
+
+*Amended 2026-12-25:* three details changed since.
+
+- A last-seen version with no section in CHANGELOG.md shows every entry (`entries_since`), not none.
+- An import keeps this copy's `last_changelog_version`, so an old backup does not show old notes as new.
+- Release notes open on top of Settings. Settings stays open, with its unsaved changes.
 
 **New `get_changelog` command.** Returns all entries for the manual "Release notes" button in
 Settings. Does not touch `last_changelog_version`, so clicking it never marks notes as seen.

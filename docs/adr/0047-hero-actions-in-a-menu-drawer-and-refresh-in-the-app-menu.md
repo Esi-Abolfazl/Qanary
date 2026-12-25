@@ -1,6 +1,6 @@
 # 0047. Hero actions fold into a ☰ drawer; Refresh joins the app menu
 
-- **Status:** accepted (amends ADR-0045: the hero's + and gear give way to one ☰)
+- **Status:** accepted (amends ADR-0045: the hero's + and gear give way to one ☰); amended 2026-12-25 (Recent changes)
 - **Date:** 2026-10-03
 - **Deciders:** Esi-Abolfazl
 
@@ -26,6 +26,8 @@ hover. They also wanted the orb's refresh reachable by a keyboard shortcut, like
   - The drawer closes after a pick, on Escape (focus goes back to the ☰), or on a click outside.
     Closed, it is unmounted (`useCollapsible`), so its buttons are not in the Tab order or the
     accessibility tree.
+  - *Amended 2026-12-25:* a fourth action, Recent changes (ADR-0055), is the furthest from the ☰. It has no
+    shortcut.
 - **Edit order is back in the hero.** It is disabled with no lists and shows pressed while
   ordering. A second click, or a second ⇧⌘O, ends ordering: the drawer and the native menu share
   one toggle (`toggleEditOrder` in `App.tsx`), gated by `canEditOrder`.
@@ -47,7 +49,7 @@ hover. They also wanted the orb's refresh reachable by a keyboard shortcut, like
 
 ## **Positive:**
 
-- The hero bar holds one control. All three actions plus refresh have Mac shortcuts.
+- The hero bar holds one control. Add list, Edit order, Settings and refresh have Mac shortcuts.
 - Refresh logic lives in one function.
 
 ## **Negative / accepted trade-offs:**

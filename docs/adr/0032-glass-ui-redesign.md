@@ -1,6 +1,6 @@
 # 0032. Glass UI redesign: frontend-only, orb-as-refresh, one mood color
 
-- **Status:** accepted; Critical badge and boxed row labels superseded by ADR-0040; orb colors amended by ADR-0043
+- **Status:** accepted; Critical badge and boxed row labels superseded by ADR-0040; orb colors amended by ADR-0043; headline copy amended 2026-12-25
 - **Date:** 2026-10-01
 - **Deciders:** Sajjad (DevSajjadX) — agreed with Esi-Abolfazl outside GitHub before the PR
 
@@ -35,7 +35,8 @@ at any window size and fades out about 230px away — never past the middle of t
 **The orb is the refresh button.** Concentric rings carry the mood (3 solid = all clear; 2 faded +
 "!" = heads up; 3 dashed = alarm; the same + a slash = offline). Hover swaps the rings for a
 refresh arrow. While probes are in flight it goes gray and pulses. The headline copy
-(`severityCopy`) is unchanged.
+(`severityCopy`) is unchanged. *Amended 2026-12-25:* it is `heroCopy` now, and it names what is down and what
+still works, from the list names only.
 
 **Layout.** Logo and settings gear on top. Headline, subtitle and the IP chip (+ update button)
 stack on the left; the orb sits on the right, centred on that block and in line with the lists'
