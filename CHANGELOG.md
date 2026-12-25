@@ -8,6 +8,37 @@ heading) become that release's notes. Dev-log-only subsections (`## Internal`, `
 `## Development`, `## Chore`, `## CI`, `## Build`, `## More info`) appear on the GitHub
 release page but are hidden from the in-app "What's new" modal.
 
+## [1.2.0]
+
+## What's new
+
+- Tell me when it's back: open the ⋯ menu of a service that's down, and Qanary tells you once when it answers again.
+- An alert when your exit country changes, for example when a VPN drops. The banner is on by default. To change it: Settings › Alerts.
+- Recent changes, in the ☰ menu: what went down, came back or changed country since Qanary started.
+- Each host now says why it failed and when it was last checked.
+- The headline and the alerts name what's down and what still works.
+- Checks follow your system proxy. To turn this off: Settings › Connections › Use the system proxy.
+- The menu bar menu shows the overall status, your IP and which services are failing, and it updates while it's open.
+- Lists and services can be reordered from the keyboard, and hosts are edited one per line.
+- The whole window is polished: alignment, contrast, dialogs and motion. Lists no longer jump during a refresh.
+
+## Fix
+
+- Clicking the menu bar icon always opens the window. On macOS 27, a left click opened the menu.
+- Some outage alerts never came, even with sound on. Qanary now gives one alert per outage, and a notice in the window says when your settings would keep it silent.
+- No more false "Recovered" sounds or repeated "Blocked" alerts.
+- A full disconnect is noticed within seconds. Before, it could take minutes.
+- One dead address no longer makes a working service look down.
+- Restart to update could close Qanary without opening it again if it had started at login. If that happens while updating to this version, open Qanary yourself.
+
+## More info
+
+- [System proxy](https://github.com/Esi-Abolfazl/Qanary/blob/main/docs/adr/0052-checks-follow-the-system-proxy.md), [certificates](https://github.com/Esi-Abolfazl/Qanary/blob/main/docs/adr/0053-checks-trust-system-roots-and-name-no-app.md), [alerts](https://github.com/Esi-Abolfazl/Qanary/blob/main/docs/adr/0054-alerts-compare-with-what-the-user-was-told.md) and [Recent changes](https://github.com/Esi-Abolfazl/Qanary/blob/main/docs/adr/0055-recent-changes-stay-in-memory.md) each have a decision record.
+
+## Internal
+
+- Tauri 2.12. CI now denies lint warnings and compiles for Windows and Linux on every push to main.
+
 ## [1.1.1]
 
 ## What's new

@@ -3137,7 +3137,7 @@ dependencies = [
 
 [[package]]
 name = "qanary"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "block2",
  "core-foundation 0.9.4",
