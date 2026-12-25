@@ -1,6 +1,6 @@
 # 0029. Settled snapshots and a post-wake alert grace window
 
-- **Status:** accepted; amended 2026-10-19 (wake = sleep time from two clocks, not a late tick)
+- **Status:** accepted; amended 2026-10-19 (wake = sleep time from two clocks, not a late tick); amended 2026-12-25 (a wake starts a round; the comparison is ADR-0054)
 - **Date:** 2026-08-26
 - **Deciders:**
 
@@ -92,6 +92,18 @@ Those two halves are both load-bearing:
 
 The four wake cases this yields: up→up silent; up→down one alert; down→down silent (already
 alerted before the sleep); down→up one "Recovered".
+
+*Amended 2026-12-25:* the settled flag, the wake detector and the grace window stay. These parts changed:
+
+- **A wake starts a refresh.** Without a network event nothing else re-checks at once, and the status from
+  before the sleep would read as current.
+- **The window closes early only for a round that began after the wake** and settled with no cut-off. The
+  first snapshot after a wake can be a reading from before the sleep. It closed the window too soon.
+- **The comparison is with what the user was last told** (ADR-0054), so `pendingRef` and
+  `diffAgainstBaseline` are gone. An alert that the sleep interrupted is still owed. The four wake cases
+  above are the same.
+- The timer that closes the window does not depend on the 120 s backoff, which is gone (ADR-0014). It is
+  there because the next probe can still be a full interval away.
 
 ## Alternatives considered
 

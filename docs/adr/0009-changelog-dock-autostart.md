@@ -1,12 +1,17 @@
 # 0009. Launch-on-login, hide-in-dock, and post-update changelog for Qanary
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-09-24 and 2026-12-25
 - **Date:** 2026-06-22
 - **Deciders:** Esi-Abolfazl
 
 > **Amendment 2026-09-24:** the separate `set_hide_dock` command is gone — superseded in part by
 > [ADR-0030](0030-config-writes-never-lose-data.md). `hide_dock` is one field of the Settings save
 > (`update_settings`), and `apply_dock_policy` runs on every path that can change it.
+>
+> **Amendment 2026-12-25:** the restart after an update is `restart_app` (ADR-0001), not `relaunch()`.
+> At startup, a release build on macOS repairs a login item whose saved path no longer exists
+> (`repair_login_item` in `lib.rs`): the app was moved after Launch at login was turned on. A path that
+> still exists is never replaced, because this copy can be running from a disk image.
 
 ## Context
 

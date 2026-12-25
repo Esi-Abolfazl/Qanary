@@ -5,7 +5,8 @@ under [`src/components/`](../src/components/). Direction decided in
 [ADR-0006](adr/0006-canary-design-system.md); the Glass look in
 [ADR-0032](adr/0032-glass-ui-redesign.md). The design prototype is
 [`docs/design/glass-preview.html`](design/glass-preview.html) (open it in a browser; it has
-a demo bar to switch states, theme and the Settings view).
+a demo bar to switch states, theme and the Settings view). It is the original mock-up: its texts are not
+kept up to date.
 
 ## The idea
 
@@ -28,8 +29,10 @@ which v0.6.5 didn't have, takes the gray (ADR-0043).
 | busy | any service still `checking` | `--mood-busy` (yellow) | 3 solid, rippling outward | ripples until done |
 | idle | no lists / no services | `--state-checking` | 3 solid | — |
 
-`StatusHero` derives the mood in `moodOf()`; the headline copy (`severityCopy()`) is
-separate and unchanged.
+`StatusHero` derives the mood in `moodOf()`; the headline copy is separate
+(`heroCopy()`), with the outage sentences shared with the notifications (`src/utils/outageText.ts`). A
+service that fails while its list still works leaves the mood on ok, but the headline then says "Some
+problems".
 
 ### Two icon styles (the orb)
 
@@ -151,7 +154,7 @@ All tokens live in [`src/tokens.css`](../src/tokens.css). Two classes:
 | Token | Light | Dark | Role |
 |---|---|---|---|
 | `--state-up` | `#2fd08a` | (same) | `up`, Severity green |
-| `--state-reachable` | `#3b82f6` | (same) | TCP-only reachable (wildcard zones) |
+| `--state-reachable` | `#3b82f6` | (same) | TCP-only reachable (a wildcard, or a custom port with no HTTPS) |
 | `--state-blocked` | `#ff9a3d` | (same) | `blocked` — interception/interference; Severity yellow |
 | `--state-down` | `#ff5a52` | (same) | `down`, Severity red |
 | `--state-offline` | `#b8123f` | (same) | `cut_off` — no network at all |
@@ -168,9 +171,9 @@ All tokens live in [`src/tokens.css`](../src/tokens.css). Two classes:
 | `--glass` | `rgba(255,255,255,.5)` | `rgba(255,255,255,.06)` | translucent surface |
 | `--glass-strong` | `rgba(255,255,255,.72)` | `rgba(255,255,255,.11)` | hover / raised glass |
 | `--stroke` | `rgba(255,255,255,.9)` | `rgba(255,255,255,.12)` | glass hairlines |
-| `--down-ink` | `#c4221b` | `#ff8f89` | "Down" / "Critical" text — legible on glass |
+| `--down-ink` | `#b01c16` | `#ff8f89` | "Down" / "Critical" text — legible on glass |
 | `--text-strong` | `#15131f` | `#ffffff` | primary text |
-| `--text-muted` | `rgba(21,19,31,.6)` | `rgba(255,255,255,.66)` | secondary text |
+| `--text-muted` | `rgba(21,19,31,.66)` | `rgba(255,255,255,.66)` | secondary text |
 | `--border` | `rgba(30,28,60,.14)` | `rgba(255,255,255,.12)` | hairlines on plain surfaces |
 
 ### Type / spacing / radii
@@ -230,12 +233,15 @@ beak (constant amber `#f2792b`) and the status-orb and button gradients.
 | Component | File | Notes |
 |---|---|---|
 | **Canary** | [`Canary.tsx`](../src/components/Canary.tsx) | The brandmark SVG bird. The **eye is the live status light** — `currentColor` = `--sev`, so it cross-fades with the mood. |
-| **StatusHero** | [`StatusHero.tsx`](../src/components/StatusHero.tsx) | Logo, then the ☰ (`HeroMenu`, `.hero-btn`), which grows a glass drawer to its left with Add list, Edit order and Settings, each named in a tip on hover; headline, subtitle, IP chip and update button on the left; the **orb** (`StatusOrb`) on the right. The orb is the refresh button: its icon (Rings or Pulse) carries the mood, hover shows a refresh arrow (`OrbRefresh`, drawn in the orb icons' frame and stroke at 0.85 opacity: on Rings a circle that spins in, on Pulse the same arrow round the orb's rounded square that slides clockwise along it into place, since a spinning square reads as crooked; e2e 8g), busy pulses. The soft glow is a child of the orb wrapper. |
+| **StatusHero** | [`StatusHero.tsx`](../src/components/StatusHero.tsx) | Logo, then the ☰ (`HeroMenu`, `.hero-btn`), which grows a glass drawer to its left with Add list, Edit order, Settings and Recent changes, each named in a tip on hover; headline, subtitle, IP chip and update button on the left; the **orb** (`StatusOrb`) on the right. The orb is the refresh button: its icon (Rings or Pulse) carries the mood, hover shows a refresh arrow (`OrbRefresh`, drawn in the orb icons' frame and stroke at 0.85 opacity: on Rings a circle that spins in, on Pulse the same arrow round the orb's rounded square that slides clockwise along it into place, since a spinning square reads as crooked; e2e 8g), busy pulses. The soft glow is a child of the orb wrapper. |
 | **orbIcons** | [`orbIcons.tsx`](../src/components/orbIcons.tsx) | `ORB_ICON[style][mood]`, `OrbIcon`, `OrbRefresh` (the hover arrow) and `OrbThumb` (the live sample in Settings). |
 | **ServiceList** | [`ServiceList.tsx`](../src/components/ServiceList.tsx) | The list card. Gray name chip (a green shield inside it marks a healthy Critical list). Fully down, the chip takes a soft red tint with a thin, slowly breathing ring; a Critical list's turns solid red and pulses instead · `n/m` or **All unreachable** · add · ⋯ menu · collapse chevron. Rows animate open/closed ([`useCollapsible`](../src/components/useCollapsible.ts)). Drives drag reordering of its services (inner `DndContext`). |
-| **ServiceRow** | [`ServiceRow.tsx`](../src/components/ServiceRow.tsx) | Favicon tile with letter fallback and a corner status dot · name + host · latency · **Blocked**/**Down**/*TCP only* as plain text in their state color (same weight as the latency). For a service with **Check Cloudflare block (experimental)** on (Add / Edit service dialog, with a "?" that explains it), a host that answers with a Cloudflare or Akamai block page reads **Blocked** with its own tooltip ([ADR-0051](adr/0051-cdn-block-page-reads-as-blocked.md)). Multi-endpoint rows show `7 ● · 4 ●` and expand on a click anywhere on the row. ⋮ menu; a grip replaces the tile in reorder mode. |
+| **ServiceRow** | [`ServiceRow.tsx`](../src/components/ServiceRow.tsx) | Favicon tile with letter fallback and a corner status dot · name + host · latency · **Blocked**/**Down**/*TCP only* as plain text in their state color (same weight as the latency), with the reason and how long it has failed ([`reading.ts`](../src/utils/reading.ts)). A port other than 443 is shown after the host. For a service with **Check Cloudflare block (experimental)** on (Add / Edit service dialog, with a "?" that explains it), a host that answers with a Cloudflare or Akamai block page reads **Blocked**, and the row names the CDN ([ADR-0051](adr/0051-cdn-block-page-reads-as-blocked.md)). Multi-endpoint rows show `7 ● · 4 ●` and expand on a click anywhere on the row. ⋮ menu, with "Tell me when it's back" on a failing service (a bell marks the row); a grip replaces the tile in reorder mode. |
 | **Icon** | [`Icon.tsx`](../src/components/Icon.tsx) | Inline SVG icon set (`strokeWidth` prop). |
 | **Settings / ListModal / ServiceModal** | resp. files | Glass dialogs. Settings groups are glass cards with small-caps headings; toggles are switches (the alert checkboxes are real checkboxes drawn as switches). The **volume slider is the original native range input**, deliberately kept. Theme, the status icon (Rings / Pulse as a segmented row, a "?" that shows what each state looks like, and the menu bar's dropdown) and Reset to defaults live here. The service dialog's block-check override (Default / On / Off) reuses that segmented row, sized by its labels (`.seg-block`). |
+| **Dialog** | [`Dialog.tsx`](../src/components/Dialog.tsx) | The shell of every dialog: a native modal `<dialog>`. Focus stays inside, Escape closes it, focus returns to the opener, and nothing closes it while it saves. A new dialog uses it. |
+| **DeleteListDialog** | [`DeleteListDialog.tsx`](../src/components/DeleteListDialog.tsx) | Confirms a list delete. Cancel has the first focus. |
+| **RecentChanges** | [`RecentChanges.tsx`](../src/components/RecentChanges.tsx) | What dropped or came back since launch, newest first ([ADR-0055](adr/0055-recent-changes-stay-in-memory.md)). |
 | **ChangelogModal** | [`ChangelogModal.tsx`](../src/components/ChangelogModal.tsx) | Renders bundled CHANGELOG on update. |
 | **Switch** | [`Switch.tsx`](../src/components/Switch.tsx) | Toggle primitive. |
 
@@ -249,7 +255,7 @@ gets `--c`, which the avatar's corner dot, the Blocked/Down label and the count 
 
 - **Corner dot** — on the service tile, rings the card color so it looks cut out. `checking` pulses.
 - **Label** — no boxes: `blocked` / `down` show their name and `reachable` shows "TCP only", each
-  as plain text in its state color; `up` shows gray latency, `checking` shows *Pinging…*.
+  as plain text in its state color, the first two with a reason and a duration; `up` shows gray latency, `checking` shows *Pinging…*.
 - **Count dots** (`7 ● · 4 ●`) and the endpoint sub-list use the same colors.
 
 State is color + position + a text label for the two states that matter; there is no glyph layer.
@@ -267,13 +273,14 @@ Everything respects `prefers-reduced-motion`. The vocabulary is small:
 ### Optional density add-ons (deferred)
 
 `ListHealthBar` (segmented per-Service bar) is cheap on existing `Snapshot` data and can be
-added if a denser view is wanted. Sparklines and uptime% are **not** — they need backend history.
+added if a denser view is wanted. Sparklines and uptime% are **not**: they need a saved history, which
+[ADR-0055](adr/0055-recent-changes-stay-in-memory.md) rules out for now.
 
 ## Layout sketch (460×720 window)
 
 ```
 ╭──────────────────────────────────────────────╮
-│ 🐦 Qanary                            ＋  ⚙   │  ← eye = mood color
+│ 🐦 Qanary                                ☰   │  ← eye = mood color
 │                                    ░░░░░░    │
 │ All clear                         ░( ◎ )░░   │  ← orb = refresh; glow fades by the
 │ Everything's reachable.            ░░░░░░    │    middle of the first list
@@ -283,12 +290,12 @@ added if a denser view is wanted. Sparklines and uptime% are **not** — they ne
 │ ⌜🌐 Global 🛡⌝              7/7   +   ⋯   ⌄ │
 │  G● Google · 2● · 1●                 ⌄    ⋮ │
 │  T● Telegram  telegram.org   20 ms        ⋮ │
-│  X● X  x.com   64 ms   [Blocked]          ⋮ │
+│  X● X  x.com   Blocked (HTTPS failed)     ⋮ │
 ╰──────────────────────────────────────────────╯
 ```
 
-Add list, Edit order and Settings are in the hero's ☰ drawer; Edit order is also in each list's ⋯
-menu. On macOS the app menu has them too (File › New list ⌘N, File › Edit order ⇧⌘O,
+Add list, Edit order, Settings and Recent changes are in the hero's ☰ drawer; Edit order is also in each
+list's ⋯ menu. On macOS the app menu has the first three too (File › New list ⌘N, File › Edit order ⇧⌘O,
 Qanary › Settings… ⌘,; a second ⇧⌘O ends ordering), plus View › Refresh now ⌘R for the orb
 ([ADR-0045](adr/0045-add-list-in-the-hero-and-a-native-app-menu.md),
 [ADR-0047](adr/0047-hero-actions-in-a-menu-drawer-and-refresh-in-the-app-menu.md)).

@@ -1,6 +1,6 @@
 # 0048. A TCP-only endpoint never keeps a list up
 
-- **Status:** accepted (amends ADR-0021's rollup rule and ADR-0023's fully-blocked rule)
+- **Status:** accepted (amends ADR-0021's rollup rule and ADR-0023's fully-blocked rule); amended 2026-12-25
 - **Date:** 2026-10-03
 - **Deciders:** Esi-Abolfazl
 
@@ -29,10 +29,13 @@ nothing was `up`, nothing was `checking` and something failed.
 - A List's `all_down` (`list_all_down`) is `disconnected` over every endpoint in the list, so a
   service of only wildcards no longer holds the list up.
 - Cut-off is `disconnected` over every endpoint everywhere.
-- The frontend's fully-blocked test (`isFullyBlocked` in `transitions.ts`) applies the same
+- The frontend's fully-blocked test (`isFullyBlocked` in `src/utils/status.ts`) applies the same
   idea: at least one `blocked`, and every other endpoint `blocked` or `reachable`.
 
 A list of only TCP-only endpoints is never down: nothing in it failed.
+
+*Amended 2026-12-25:* "TCP-only" also covers a port other than 443 that does not answer HTTPS (ADR-0021). The rule here
+is the same for it.
 
 ## Alternatives considered
 
@@ -53,8 +56,6 @@ A list of only TCP-only endpoints is never down: nothing in it failed.
 
 - A list whose only verified endpoints are down while its wildcards still connect reads down.
   That is intended: TCP alone can't tell a working zone from a filtered one.
-- A service like `[blocked, reachable]` now counts as fully failing, so its probes back off
-  like any failing service (scheduler.rs `fail_streak`) and a recovery shows a little later.
 - The "TCP-only is neutral" idea lives in Rust (`disconnected`) and in TypeScript
   (`isFullyBlocked`). Each side has its own tests.
 

@@ -1,6 +1,6 @@
 # 0026. One global `notify_volume` (0–100), with the zero rule enforced in Rust
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-07-29 and 2026-12-25
 - **Date:** 2026-07-27
 - **Deciders:** Esi
 
@@ -14,6 +14,10 @@
 >    by normalizing the data. Everything else here — one global level, the single `playSfx` gain
 >    path, `*_notify` untouched — still holds, except that Settings no longer mirrors a backend rule
 >    (`commitSound` is gone).
+>
+> **Amendment 2026-12-25:** there are four sound flags now (`country_sound` is new), and one gain path,
+> `playSfx`. `fireAlert` and `fireCutOffAlert` are gone: `fireBatch` plays the sound (ADR-0054). The
+> Settings card is called "Alerts".
 
 ## Context
 

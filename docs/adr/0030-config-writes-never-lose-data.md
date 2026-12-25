@@ -1,6 +1,6 @@
 # 0030. Config writes never lose data
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 (repeated ids)
 - **Date:** 2026-09-24
 - **Deciders:**
 
@@ -54,6 +54,9 @@ as (1) in a quieter form: it loaded, and the next save stripped whatever the new
   label is restored only when it equals the damaged host) and drops the path the old URL parser
   kept (`x.com/inbox` → `x.com`). So every config the app itself exported re-imports. A repaired
   load is saved straight back.
+- *Amended 2026-12-25:* **repeated ids are repaired on load** (`store::repair_duplicate_ids`). A hand-edited file with
+  the same id twice kept a service on Checking for ever, and that silenced every alert. The first copy
+  keeps its id. Import still refuses such a file.
 
 ## Alternatives considered
 

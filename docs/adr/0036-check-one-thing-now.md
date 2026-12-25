@@ -1,6 +1,6 @@
 # 0036. Clicking a name re-checks just that: a service, a group, a host or a list
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 (rollups hold until the check ends)
 - **Date:** 2026-10-01
 - **Deciders:** Sajjad (DevSajjadX)
 
@@ -31,6 +31,10 @@ like Claude could not be re-checked on its own. The probe tasks already run one 
   does not look like it is refreshing (gray orb) and an offline machine does not flip out of
   "offline" for the length of one probe. The real result goes through the normal rollup
   (`recompute_delta`). The hero reads "busy" from `settled`, so only a full round makes it busy.
+- *Amended 2026-12-25:* **the rollups hold until no Endpoint is Checking.** With a list check, the first result was
+  rolled up beside rows that were still Checking, and that ended a real alarm until the last one landed.
+  The rollups are now computed again when the last row lands. If another list then changes too, the result
+  goes out as a full `status-update`, because a Status delta carries only its own list.
 - **The frontend never diffs a snapshot that still has a Checking row** (`isSettled`), even when
   `settled` is true. Otherwise re-checking one service of a list that is already fully blocked would
   look like the list newly *becoming* blocked and alert a second time (ADR-0027/0029).
@@ -66,12 +70,11 @@ like Claude could not be re-checked on its own. The probe tasks already run one 
 ## **Negative / accepted trade-offs:**
 
 - A one-off check and the scheduled probe of the same service can overlap; the later result wins
-  (they measure the same thing). If another service's scheduled result lands during a one-off check,
-  that one delta is rolled up with the row still Checking, so the hero can blink busy for a moment.
+  (they measure the same thing).
 - The backend gains two commands, in a PR that was otherwise a frontend redesign plus the tray.
 - Users used to opening a group by clicking its name now get a re-check instead; they must use the chevron (or the rest of the row).
 
 ## **Follow-ups:**
 
-- Reset a service's own interval/backoff after a manual check, if that proves wanted.
+- Restart a service's own interval after a manual check, if that proves wanted.
 - A median option for the group figure.

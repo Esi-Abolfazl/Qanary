@@ -1,6 +1,6 @@
 # 0024. Cut-off detection — escalate total no-access to red "offline"
 
-- **Status:** accepted; the `Reachable`-masking follow-up is fixed by ADR-0048
+- **Status:** accepted; the `Reachable`-masking follow-up is fixed by ADR-0048; amended 2026-12-25 (alert path, flicker guards)
 - **Date:** 2026-07-15
 - **Deciders:** Esi-Abolfazl
 
@@ -39,7 +39,7 @@ The result is carried on `Snapshot` and `ServiceDelta` as a new `cut_off: bool` 
 `service-update` path). The frontend reads this flag to:
 
 - Show a distinct "offline" hero headline ("You're offline" / "Can't reach anything — check
-  your connection.") instead of the normal severity copy.
+  your connection.") instead of the normal severity copy (the text is in `heroCopy`, `StatusHero.tsx`).
 - Render every dot — `Blocked`, `Down`, and `Reachable` alike — as red, via a `.cut-off`
   class placed on the shared `main.app` ancestor (not the header) so the CSS override reaches
   `ServiceRow`'s dots, which live outside the hero.
@@ -48,6 +48,8 @@ The result is carried on `Snapshot` and `ServiceDelta` as a new `cut_off: bool` 
   (`fireCutOffAlert` in `src/utils/alerts.ts`) rather than the list-id-keyed `pendingRef`
   batch, since cut-off is a listless, app-wide event with fixed copy that doesn't fit
   `buildMessage`'s per-list-name construction.
+  *Amended 2026-12-25:* there is no separate path any more. `fireBatch` fires it, first in rank (ADR-0027,
+  ADR-0054).
 
 Per-Endpoint `blocked`/`down` distinction is preserved for the ordinary partial-outage case —
 the `.cut-off` class, and the predicate that drives it, only ever apply when nothing at all
@@ -96,6 +98,8 @@ is reachable.
   indefinitely. Accepted as rare and preferable to false-firing "offline" mid-probe — the
   predicate's `Checking` exclusion is, since ADR-0022's flip-confirmation work was reverted,
   the only mid-probe guard against a flicker false-positive.
+  *Amended 2026-12-25:* two more guards exist: a confirm probe before a working Endpoint shows as failing
+  (ADR-0014), and the round check that drops results from before a network change (ADR-0031).
 - A `Reachable`-only configuration (all wildcard Endpoints, no real failure) never trips
   cut-off, since the predicate requires at least one `Blocked`/`Down` Endpoint. Accepted: TCP
   reached *something* in that case, and wildcard Endpoints can't verify HTTPS regardless.

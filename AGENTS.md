@@ -5,17 +5,18 @@ Full v1 design: `.claude/plans/qanary-v1.md` (local only: `.claude/` is gitignor
 
 ## What it does
 
-- Probes two seeded lists (Internet: Claude/Telegram/ChatGPT/Google/X; Intranet: digikala/torob/divar/snapp).
-- Internet list all-down → yellow (warn). Intranet list all-down → red (critical).
+- Probes two seeded lists, Global (critical) and Iran (not critical). The seeds are `Config::default()` in `models.rs`.
+- A critical list all-down → red (alarm). A non-critical list all-down → yellow (warn).
 - Shows WAN IP + country flag + short name.
 - Users add own services/lists. Config persisted as local JSON.
 
 ## Stack
 
 - **Tauri v2** (Rust backend) + **React + Vite + TypeScript** frontend.
-- Probe = TCP connect + HTTPS HEAD (classify Up / Blocked / Down), plus an opt-in GET that reads a
-  Cloudflare/Akamai block page once per IP (ADR-0051).
-- Storage: JSON in app config dir (`~/Library/Application Support/Qanary/config.json` on mac).
+- Probe = TCP connect + HTTPS HEAD (classify Up / Reachable / Blocked / Down), plus an opt-in GET that
+  reads a Cloudflare/Akamai block page once per IP (ADR-0051). A check that goes through the system proxy
+  has no TCP step (ADR-0052).
+- Storage: JSON in app config dir (`~/Library/Application Support/com.qanary.app/config.json` on mac).
 - mac first; Windows/Linux + tray/widget later (same codebase).
 
 ## Build / run
@@ -30,7 +31,7 @@ pnpm test                      # the CI gate: check, test:ui, test:rust
 pnpm test:ui                   # frontend only: vitest run (jsdom)
 pnpm test:rust                 # backend only: cargo test
 pnpm test:e2e                  # Playwright e2e vs pnpm dev (port 1420)
-pnpm dev                       # then http://localhost:1420/?mock (or ?mock=ok, ?mock=down, ?mock=critical, ?mock=offline): UI on canned data, no Tauri
+pnpm dev                       # then http://localhost:1420/?mock (or ?mock=ok, ?mock=down, ?mock=critical, ?mock=offline; add &proxy for the system proxy line): UI on canned data, no Tauri
 ```
 
 ## Testing
@@ -47,8 +48,9 @@ pnpm dev                       # then http://localhost:1420/?mock (or ?mock=ok, 
   the hero and cards on shared lines, control and card radii, the ☰ drawer, and the orb's motion.
   Native WKWebView (the actual app) still can't be WebDriver-driven on macOS: e2e targets the
   web frontend served by Vite, not the bundled native binary.
-- **CI** (`.github/workflows/verify.yml`): `pnpm check`, `test:ui` and `test:rust` on every PR and push to
-  `main`; `release.yml` calls it before a build. e2e is not in CI (ADR-0013).
+- **CI** (`.github/workflows/verify.yml`): `cargo fmt --check`, `cargo clippy` with warnings
+  denied, `pnpm check`, `test:ui` and `test:rust` on every PR and push to `main`; `release.yml` calls it
+  before a build. Pushes to `main` also run `cargo check` on Windows and Linux. e2e is not in CI (ADR-0013).
 - **Self-verify before declaring done.** After touching frontend code, run `pnpm check` (types for app and test files, as CI does; a bare `tsc -p .` skips the tests) and `pnpm test:ui`
   (logic + component) and, for interaction/UI changes, `pnpm test:e2e`. These replace driving
   the native app: use them instead of asking the user to test. Add/extend specs for new logic.
@@ -56,7 +58,7 @@ pnpm dev                       # then http://localhost:1420/?mock (or ?mock=ok, 
 ## Env
 
 - Rust via rustup: cargo/rustc 1.96.0, toolchain stable-aarch64-apple-darwin.
-- Node v24.16.0, pnpm 12.8.1 (package manager; pinned only by `packageManager`, which CI reads too; build settings in `pnpm-workspace.yaml`). Xcode CLT present. brew at /opt/homebrew.
+- Node v24.16.0, pnpm 12.30.1 (package manager; pinned only by `packageManager`, which CI reads too; build settings in `pnpm-workspace.yaml`). Xcode CLT present. brew at /opt/homebrew.
 
 ## Conventions
 
