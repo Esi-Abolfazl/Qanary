@@ -51,7 +51,7 @@ Qanary sends a native desktop notification when a **critical** list changes stat
 There are more alerts:
 
 - **Blocked** — a critical list whose every endpoint turns blocked, TCP-only endpoints aside (TCP connects, HTTPS fails: the interception fingerprint) gets a dedicated "Blocked" alert instead of the generic outage one. It has its own **Blocked** row in **Settings**, on by default.
-- **You're offline** — when nothing at all is reachable, you get one app-wide offline alert. It uses the **Down or offline** row. When the connection returns and no other alert says so, you get one "Back online" alert on the **Back up** row.
+- **You're offline** — when nothing on the internet is reachable, you get one app-wide offline alert. It uses the **Down or offline** row. When the connection returns and no other alert says so, you get one "Back online" alert on the **Back up** row.
 - **Exit country changed**: your public IP moved to another country, for example when a VPN drops. It can be up to 5 minutes late. It has its own row in **Settings**: notification on, sound off by default.
 - **Tell me when it's back**: turn it on in the `⋯` menu of a service that is down, in any list. You get one notification when it answers again.
 
@@ -64,6 +64,7 @@ There are more alerts:
 Add services from the modal. Each non-blank line is one service. Editing a service shows its label and endpoints as two separate fields.
 
 - **Custom ports** — `host:port` to probe a specific port instead of 443. Example: `api.example.com:8080`. On a port other than 443, a service that accepts the TCP connection but does not answer HTTPS shows as **TCP only**, not Blocked. So a mail or SSH server reads as reachable. A wildcard such as `*.example.com` is checked by TCP connection only, so it shows as **TCP only** too.
+- **Home devices** — use the device's address and a port that is open on it. Example: `NAS: 192.168.1.20:22`. For an address on your own network (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`), an open port shows as up. These devices do not count when Qanary decides if you are offline. A VPN that answers for such an address can make a device look up when it is off.
 - **Multi-endpoint** — comma-separate hosts on one line. Example: `Mail: smtp.example.com:465, imap.example.com:993`. In **Edit**, the hosts are one per line. The row rolls up reachable / blocked / down; expand to see each endpoint and latency.
 - **Bulk input** — paste many lines at once. One service per line.
 - **Label** — prefix with `Label:` to name it (`Search: google.com`). Without a label, the first host becomes the name.
@@ -93,7 +94,7 @@ Every outside party sees your IP address, like any server you connect to. It als
 ## Stack
 
 - **Tauri v2** (Rust backend) + **React + Vite + TypeScript** frontend.
-- Probe = TCP connect + HTTPS HEAD → classify Up / TCP only / Blocked / Down.
+- Probe = TCP connect + HTTPS HEAD → classify Up / TCP only / Blocked / Down. A home-network address stops at the TCP connect.
 - Config stored at:
   - **macOS:** `~/Library/Application Support/com.qanary.app/config.json`
   - **Linux:** `~/.config/com.qanary.app/config.json`

@@ -192,7 +192,7 @@ describe("buildMessage", () => {
 // fireBatch owns the whole alert-precedence rule (cut-off > blocked > outage) for one settled
 // Alert batch, so this block is the matrix that pins it (ADR-0027).
 describe("fireBatch (alert precedence)", () => {
-  const OFFLINE = ["You’re offline", "Can’t reach anything. Check your connection."] as const;
+  const OFFLINE = ["You’re offline", "Can’t reach the internet. Check your connection."] as const;
   const up = snap([list("Global", ["up", "up"])]);
   const down = snap([list("Global", ["down", "down"])]);
   const blocked = snap([list("Global", ["blocked", "blocked"])]);

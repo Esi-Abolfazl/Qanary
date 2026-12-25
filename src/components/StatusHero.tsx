@@ -19,7 +19,7 @@ function heroCopy(snapshot: Snapshot | null, outageAt: number): { head: string; 
   // Nothing measured yet, or a round in flight: its rollups are placeholders, not "All clear".
   if (!snapshot?.settled) return { head: "Checking…", sub: ["Checking your services."] };
   if (snapshot.cut_off)
-    return { head: "You’re offline", sub: ["Can’t reach anything. Check your connection."] };
+    return { head: "You’re offline", sub: ["Can’t reach the internet. Check your connection."] };
   if (snapshot.overall !== "green") {
     // Critical lists first: they are what the alarm is about.
     const down = snapshot.lists

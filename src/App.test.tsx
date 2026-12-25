@@ -1677,7 +1677,7 @@ describe("App", () => {
     handleSnapshot({ ...SNAPSHOT, cut_off: true });
 
     expect(await screen.findByText("You’re offline")).toBeInTheDocument();
-    expect(screen.getByText("Can’t reach anything. Check your connection.")).toBeInTheDocument();
+    expect(screen.getByText("Can’t reach the internet. Check your connection.")).toBeInTheDocument();
     // The class lives on the shared ancestor (main.app), not the header, so the
     // .cut-off CSS override reaches ServiceRow's dots too (see App.css).
     expect(document.querySelector("main.app.cut-off")).not.toBeNull();
@@ -1690,7 +1690,7 @@ describe("App", () => {
   describe("alert batch (idle-debounced)", () => {
     const OFFLINE = {
       title: "You’re offline",
-      body: "Can’t reach anything. Check your connection.",
+      body: "Can’t reach the internet. Check your connection.",
     };
     /** SNAPSHOT's only list is non-critical, so it can never transition. Make it critical. */
     const CRIT: Snapshot = {

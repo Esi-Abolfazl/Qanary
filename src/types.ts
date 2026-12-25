@@ -59,7 +59,7 @@ export interface Snapshot {
   lists: ListStatus[];
   overall: Severity;
   wan: WanInfo | null;
-  /** True when no Endpoint anywhere is reachable — see `probe::is_cut_off` in the backend. */
+  /** True when no Endpoint on the internet is reachable — see `probe::is_cut_off` in the backend. */
   cut_off: boolean;
   /**
    * True when no Endpoint is still `checking` — see `probe::is_settled` in the backend. An

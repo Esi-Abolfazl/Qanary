@@ -353,13 +353,14 @@ impl Default for Config {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ServiceState {
-    /// Up: TCP connected and the server answered an HTTPS request.
+    /// Up: TCP connected and the server answered an HTTPS request. For a home-network address the TCP
+    /// connection is enough (ADR-0056).
     Up,
     /// Reachable (TCP only): TCP connected, and HTTPS is no evidence either way.
     /// Used for wildcard endpoints, where a synthesised random subdomain almost always
     /// fails TLS (no matching cert) even though the zone is reachable — so probing TLS
     /// would falsely read as Blocked. We confirm TCP and stop. Also used for a port other than
-    /// 443 that doesn't answer HTTPS (mail, SSH, plain HTTP). No latency is recorded.
+    /// 443 on the internet that doesn't answer HTTPS (mail, SSH, plain HTTP). No latency is recorded.
     Reachable,
     /// TCP connected on port 443 but the TLS/HTTP layer failed — likely interception.
     Blocked,
@@ -395,7 +396,8 @@ impl ServiceState {
 /// and at least one is `Blocked` or `Down`. A TCP-only `Reachable` counts for neither side:
 /// filtering lets TCP through and breaks TLS, so a connect proves nothing about being cut off
 /// (ADR-0048). The one rule behind a Service's `fully_failing`, a List's `all_down` and cut-off
-/// (which first counts a CDN's block page as an answer: `probe::is_cut_off`, ADR-0051).
+/// (which first counts a CDN's block page as an answer and leaves out home devices:
+/// `probe::is_cut_off`, ADR-0051, ADR-0056).
 pub fn disconnected(states: impl IntoIterator<Item = ServiceState>) -> bool {
     let mut any_failing = false;
     for s in states {
@@ -589,7 +591,7 @@ pub struct Snapshot {
     pub lists: Vec<ListStatus>,
     pub overall: Severity,
     pub wan: Option<WanInfo>,
-    /// True when no Endpoint anywhere is reachable — see `probe::is_cut_off`. Forces `overall`
+    /// True when no Endpoint on the internet is reachable — see `probe::is_cut_off`. Forces `overall`
     /// to Red and tells the frontend to render the "offline" hero + all-red dots.
     pub cut_off: bool,
     /// True when no Endpoint is still `Checking` — see `probe::is_settled`. The frontend diffs

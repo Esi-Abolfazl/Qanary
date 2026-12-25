@@ -9,6 +9,9 @@
 //!     fingerprint of interception → `Blocked`. Only on port 443: another port may well not speak
 //!     HTTPS (mail, SSH, plain HTTP), so there it reads `Reachable`.
 //!
+//! A home-network address (`is_private_address`) stops after step 1: nothing filters the path to it,
+//! and few home devices have a certificate this Mac trusts. An open port there is `Up` (ADR-0056).
+//!
 //! When the system proxy takes the URL (port 443, no wildcard), there is no step 1: a direct
 //! connect says nothing about the proxy's route. An answer is `Up` and any failure is `Down`, never
 //! `Blocked`, because the proxy hides where it failed.
@@ -32,7 +35,7 @@ use crate::models::{
 };
 use std::collections::HashMap;
 use std::io::ErrorKind;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
@@ -57,6 +60,12 @@ pub fn classify(proxied: bool, port: u16, http_ok: bool) -> ServiceState {
         (false, false, 443) => ServiceState::Blocked,
         (false, false, _) => ServiceState::Reachable,
     }
+}
+
+/// The user wrote a home-network address (10.x, 172.16-31.x, 192.168.x). Only the stored text counts,
+/// never what a name resolves to: DNS filtering answers a blocked name with a 10.x address.
+fn is_private_address(host: &str) -> bool {
+    host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_private())
 }
 
 /// How much of a block page to read: Cloudflare's says it in the first couple of KB.
@@ -393,6 +402,12 @@ async fn probe_endpoint(
         return Reading::new(ServiceState::Reachable, None);
     }
 
+    // A home device: the open port is the answer (ADR-0056). Not through the proxy, which made no
+    // TCP connection to it.
+    if connected.is_some() && is_private_address(host) {
+        return Reading::new(ServiceState::Up, Some(tcp_ms));
+    }
+
     // 2. Does the HTTPS layer answer? Any response (even 4xx/5xx) counts as Up.
     let client = proxied.unwrap_or(&clients.direct);
     let head = connecting_to(connected, client.head(&url).send()).await;
@@ -473,23 +488,27 @@ async fn probe_endpoint(
 /// no Endpoint anywhere is `Up`, none is `Checking` (still settling), and at least one is
 /// `Blocked`/`Down`. A single live Endpoint disqualifies it, even if its Service dot rolled up
 /// to `Blocked` (see `ServiceState::rank`) — this predicate looks past the dot to the raw
-/// Endpoint states so a partial outage never misreports as total cut-off. Empty → false.
+/// Endpoint states so a partial outage never misreports as total cut-off. Home-network addresses
+/// say nothing about the internet, so they are left out (ADR-0056). Empty → false.
 pub fn is_cut_off(lists: &[ListStatus]) -> bool {
     nothing_answers(lists.iter().flat_map(|l| l.services.iter()))
 }
 
 /// The endpoint proves that the internet is there. A CDN's block page does too: it is a full HTTPS
-/// answer, though the site itself refuses us. It still fails its list (ADR-0051).
+/// answer, though the site itself refuses us. It still fails its list (ADR-0051). A home device does
+/// not: it answers with the internet gone (ADR-0056).
 pub fn answers(e: &EndpointStatus) -> bool {
-    e.state == ServiceState::Up || e.cause.is_some()
+    (e.state == ServiceState::Up && !is_private_address(&e.host)) || e.cause.is_some()
 }
 
-/// The cut-off rule for any set of services.
+/// The cut-off rule for any set of services. A home device counts only while it is `Checking`, so
+/// that an unfinished round never reads as cut off.
 pub fn nothing_answers<'a>(services: impl IntoIterator<Item = &'a ServiceStatus>) -> bool {
     crate::models::disconnected(
         services
             .into_iter()
             .flat_map(|s| s.endpoints.iter())
+            .filter(|e| e.state == ServiceState::Checking || !is_private_address(&e.host))
             .map(|e| {
                 if answers(e) {
                     ServiceState::Up
@@ -1196,6 +1215,15 @@ mod tests {
         assert!(!is_cut_off(&[list_status(&[&[Reachable, Reachable]])]));
         // No endpoints at all → not cut off.
         assert!(!is_cut_off(&[]));
+        // A home device is no evidence about the internet, up or down (ADR-0056).
+        let home = |state| {
+            let mut l = list_status(&[&[state]]);
+            l.services[0].endpoints[0].host = "192.168.1.2".into();
+            l
+        };
+        assert!(is_cut_off(&[list_status(&[&[Down]]), home(Up)]));
+        assert!(!is_cut_off(&[list_status(&[&[Reachable]]), home(Down)]));
+        assert!(!is_cut_off(&[list_status(&[&[Down]]), home(Checking)]));
     }
 
     /// A VPN user: the Intranet is Down and every opted-in Internet site shows a Cloudflare block

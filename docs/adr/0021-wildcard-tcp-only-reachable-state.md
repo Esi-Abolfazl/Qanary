@@ -1,6 +1,6 @@
 # 0021. TCP-only "reachable" state for wildcard endpoints
 
-- **Status:** accepted; the rollup rule (`reachable` never counts towards `all_down`) amended by ADR-0048; amended 2026-12-25 (custom ports)
+- **Status:** accepted; the rollup rule (`reachable` never counts towards `all_down`) amended by ADR-0048; amended 2026-12-25 (custom ports); home-network addresses are decided by ADR-0056
 - **Date:** 2026-06-27
 - **Deciders:** Esi-Abolfazl
 

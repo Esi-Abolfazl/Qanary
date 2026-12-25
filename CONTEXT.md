@@ -15,12 +15,19 @@ One `host:port` pair that a Service probes. A Service with several Endpoints is 
 to varying degrees depending on how many of its Endpoints respond.
 _Avoid_: host (bare), target, address
 
+**Home device**:
+An Endpoint whose host is written as a private IPv4 address (10.x, 172.16-31.x, 192.168.x). A name that
+resolves to one is not a Home device, because DNS filtering answers with such addresses. It is no evidence
+about the internet, so Cut off and the Witness leave it out (ADR-0056).
+_Avoid_: LAN host, local service
+
 **Endpoint state**:
 The probe result for a single Endpoint: `up` / `reachable` / `blocked` / `down` / `checking`.
 `blocked` = on port 443, TCP connected but HTTPS failed (likely interception), or a CDN refused the IP
 with its own block page (ADR-0051).
 `reachable` (blue, "TCP only") = TCP connected and HTTPS is not confirmed: a Wildcard endpoint, where
 HTTPS is skipped, or a port other than 443 that does not answer HTTPS (ADR-0021). No latency recorded.
+A **Home device** never reads `reachable` or `blocked` on the direct route: TCP connected is `up` (ADR-0056).
 Through the system proxy there is no TCP step, and a failure is always `down` (ADR-0052).
 A failing Endpoint also carries a **reason** (`FailReason` in `models.rs`) or the CDN's name.
 _Avoid_: status
@@ -69,10 +76,10 @@ the snapshot's Endpoint states.
 _Avoid_: all-blocked, censored (when you mean this exact rollup)
 
 **Cut off**:
-The app-wide situation where **no Service anywhere has a verified `up` Endpoint** — every
-Service is failing (`blocked`/`down`) or TCP-only `reachable`, with at least one real
+The app-wide situation where **no Service on the internet has a verified `up` Endpoint** (Home devices are
+left out, ADR-0056) — every one is failing (`blocked`/`down`) or TCP-only `reachable`, with at least one real
 `blocked`/`down`. A CDN's block page does not count as failing here: its answer proves the internet
-works. Means "you can't reach anything" (total censorship cut-off, or wifi off where a local proxy/VPN still completes the TCP handshake so failures read `blocked` not
+works. Means "you can't reach the internet" (total censorship cut-off, or wifi off where a local proxy/VPN still completes the TCP handshake so failures read `blocked` not
 `down`). Forces overall Severity `red` and a distinct "offline" hero headline, overriding the
 per-Endpoint `blocked`/`down` distinction (meaningless when nothing is reachable). Distinct
 from **Fully blocked** (one List, TLS-intercepted) — Cut off is the whole app and admits

@@ -43,7 +43,7 @@ function explain(ep: EndpointStatus): string {
     case "checking":
       return "Checking now.";
     case "up":
-      return "Up. The server answered over HTTPS.";
+      return "Up. The server answered.";
     case "reachable":
       return "Reachable. The port answered, but HTTPS isn't confirmed.";
   }

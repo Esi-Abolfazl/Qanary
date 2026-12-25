@@ -1,6 +1,6 @@
 # 0024. Cut-off detection — escalate total no-access to red "offline"
 
-- **Status:** accepted; the `Reachable`-masking follow-up is fixed by ADR-0048; amended 2026-12-25 (alert path, flicker guards)
+- **Status:** accepted; the `Reachable`-masking follow-up is fixed by ADR-0048; amended 2026-12-25 (alert path, flicker guards); ADR-0056 leaves out home-network addresses and changes the text to "Can't reach the internet"
 - **Date:** 2026-07-15
 - **Deciders:** Esi-Abolfazl
 
