@@ -27,8 +27,8 @@
 
 use crate::clients::Clients;
 use crate::models::{
-    now_ms, BlockCause, Config, EndpointStatus, FailReason, ListStatus, Service, ServiceState, ServiceStatus,
-    Severity, Snapshot, worst_state,
+    now_ms, worst_state, BlockCause, Config, EndpointStatus, FailReason, ListStatus, Service,
+    ServiceState, ServiceStatus, Severity, Snapshot,
 };
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -94,7 +94,12 @@ impl BlockMemory {
         self.0.lock().unwrap().epoch
     }
     pub fn get(&self, host: &str, port: u16) -> Option<Known> {
-        self.0.lock().unwrap().found.get(&Self::key(host, port)).copied()
+        self.0
+            .lock()
+            .unwrap()
+            .found
+            .get(&Self::key(host, port))
+            .copied()
     }
     /// Remember an answer, unless the memory was cleared since `epoch`.
     pub fn remember(&self, host: &str, port: u16, known: Known, epoch: u64) {
@@ -148,7 +153,11 @@ pub fn verdict(cdn: Option<BlockCause>, remembered: Option<Known>) -> Verdict {
 
 /// Clear the memory the moment the app becomes cut off (the internet dropped); a later
 /// reconnect reads again. `was_cut_off` is the previous state.
-pub fn note_cut_off(was_cut_off: &std::sync::atomic::AtomicBool, memory: &BlockMemory, cut_off: bool) {
+pub fn note_cut_off(
+    was_cut_off: &std::sync::atomic::AtomicBool,
+    memory: &BlockMemory,
+    cut_off: bool,
+) {
     use std::sync::atomic::Ordering::SeqCst;
     if cut_off {
         if !was_cut_off.swap(true, SeqCst) {
@@ -197,7 +206,11 @@ pub fn block_cause(status: u16, server: Option<&str>, body: &str) -> Option<Bloc
 /// before the first byte), so there is no answer worth remembering.
 async fn block_page_cause(client: &reqwest::Client, url: &str) -> Result<Option<BlockCause>, ()> {
     let mut resp = client.get(url).send().await.map_err(|_| ())?;
-    let server = resp.headers().get("server").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let server = resp
+        .headers()
+        .get("server")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     let status = resp.status().as_u16();
     let mut body = Vec::new();
     while body.len() < BLOCK_PAGE_BYTES {
@@ -208,7 +221,11 @@ async fn block_page_cause(client: &reqwest::Client, url: &str) -> Result<Option<
             Err(_) => break,
         }
     }
-    Ok(block_cause(status, server.as_deref(), &String::from_utf8_lossy(&body)))
+    Ok(block_cause(
+        status,
+        server.as_deref(),
+        &String::from_utf8_lossy(&body),
+    ))
 }
 
 /// Resolve a stored host for probing.
@@ -238,7 +255,9 @@ const CONNECT_STAGGER: Duration = Duration::from_millis(250);
 async fn connect(host: &str, port: u16, timeout: Duration) -> Result<SocketAddr, FailReason> {
     let mut resolved = false;
     let attempt = async {
-        let addrs = tokio::net::lookup_host((host, port)).await.map_err(|_| FailReason::Dns)?;
+        let addrs = tokio::net::lookup_host((host, port))
+            .await
+            .map_err(|_| FailReason::Dns)?;
         resolved = true;
         race_connect(alternate_families(addrs.collect())).await
     };
@@ -254,7 +273,8 @@ async fn connect(host: &str, port: u16, timeout: Duration) -> Result<SocketAddr,
 /// family is dead, only one of its addresses stands before a working one.
 fn alternate_families(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
     let v6_first = addrs.first().is_some_and(|a| a.is_ipv6());
-    let (first, second): (Vec<_>, Vec<_>) = addrs.into_iter().partition(|a| a.is_ipv6() == v6_first);
+    let (first, second): (Vec<_>, Vec<_>) =
+        addrs.into_iter().partition(|a| a.is_ipv6() == v6_first);
     let mut second = second.into_iter();
     let mut out = Vec::new();
     for addr in first {
@@ -312,7 +332,12 @@ struct Reading {
 
 impl Reading {
     fn new(state: ServiceState, latency_ms: Option<u64>) -> Self {
-        Reading { state, latency_ms, cause: None, reason: None }
+        Reading {
+            state,
+            latency_ms,
+            cause: None,
+            reason: None,
+        }
     }
 }
 
@@ -337,7 +362,11 @@ async fn probe_endpoint(
     } else {
         format!("https://{target}:{port}/")
     };
-    let proxied = if port == 443 && !is_wildcard { clients.proxied(&url) } else { None };
+    let proxied = if port == 443 && !is_wildcard {
+        clients.proxied(&url)
+    } else {
+        None
+    };
 
     // 1. DNS + TCP connect. Start the latency clock here so it covers the full reachability
     //    cost (DNS + TCP + TLS + HTTP), not just the SYN/ACK.
@@ -346,7 +375,10 @@ async fn probe_endpoint(
         match connect(&target, port, Duration::from_millis(timeout_ms)).await {
             Ok(addr) => clients.pin(&target, addr),
             Err(reason) => {
-                return Reading { reason: Some(reason), ..Reading::new(ServiceState::Down, None) }
+                return Reading {
+                    reason: Some(reason),
+                    ..Reading::new(ServiceState::Down, None)
+                }
             }
         }
     }
@@ -383,7 +415,12 @@ async fn probe_endpoint(
                     eprintln!("blockcheck: read {host}:{port} -> {read:?}"); // observable for manual tests
                     match read {
                         Ok(found) => {
-                            b.memory.remember(host, port, found.map_or(Known::Clear, Known::Blocked), epoch.unwrap_or(0));
+                            b.memory.remember(
+                                host,
+                                port,
+                                found.map_or(Known::Clear, Known::Blocked),
+                                epoch.unwrap_or(0),
+                            );
                             found
                         }
                         // Not read (timeout, dropped route): remember nothing, so the next probe
@@ -402,20 +439,31 @@ async fn probe_endpoint(
     };
     if walled.is_some() {
         // The server answered, so the latency is a real one.
-        return Reading { cause: walled, ..Reading::new(ServiceState::Blocked, Some(head_ms)) };
+        return Reading {
+            cause: walled,
+            ..Reading::new(ServiceState::Blocked, Some(head_ms))
+        };
     }
 
     let state = classify(proxied.is_some(), port, head.is_ok());
     match (state, head) {
         // Full-path latency through the completed HEAD (TLS handshake included).
         (_, Ok(_)) => Reading::new(state, Some(head_ms)),
-        (ServiceState::Down, Err(_)) => {
-            Reading { reason: Some(FailReason::Proxy), ..Reading::new(state, None) }
-        }
+        (ServiceState::Down, Err(_)) => Reading {
+            reason: Some(FailReason::Proxy),
+            ..Reading::new(state, None)
+        },
         // The HEAD failed, so its elapsed is noise: fall back to the TCP-only time.
         (ServiceState::Blocked, Err(err)) => {
-            let reason = if err.is_timeout() { FailReason::Timeout } else { FailReason::Tls };
-            Reading { reason: Some(reason), ..Reading::new(state, Some(tcp_ms)) }
+            let reason = if err.is_timeout() {
+                FailReason::Timeout
+            } else {
+                FailReason::Tls
+            };
+            Reading {
+                reason: Some(reason),
+                ..Reading::new(state, Some(tcp_ms))
+            }
         }
         (_, Err(_)) => Reading::new(state, None),
     }
@@ -434,7 +482,13 @@ pub fn is_cut_off(lists: &[ListStatus]) -> bool {
             .flat_map(|s| s.endpoints.iter())
             // A CDN's block page is a full HTTPS answer from the internet: proof of a connection,
             // though the site itself refuses us. It still fails its list (ADR-0051).
-            .map(|e| if e.cause.is_some() { ServiceState::Up } else { e.state }),
+            .map(|e| {
+                if e.cause.is_some() {
+                    ServiceState::Up
+                } else {
+                    e.state
+                }
+            }),
     )
 }
 
@@ -519,16 +573,26 @@ pub fn checking_lists(config: &Config) -> Vec<ListStatus> {
 /// owns layout in the snapshot too, so a later full `status-update` can't revert a reorder or a
 /// collapse the frontend only painted locally (audit A05).
 pub fn sync_layout(snap: &mut Snapshot, cfg: &Config) {
-    snap.lists
-        .sort_by_key(|l| cfg.lists.iter().position(|c| c.id == l.id).unwrap_or(usize::MAX));
+    snap.lists.sort_by_key(|l| {
+        cfg.lists
+            .iter()
+            .position(|c| c.id == l.id)
+            .unwrap_or(usize::MAX)
+    });
     for list in snap.lists.iter_mut() {
-        let Some(c) = cfg.lists.iter().find(|c| c.id == list.id) else { continue };
+        let Some(c) = cfg.lists.iter().find(|c| c.id == list.id) else {
+            continue;
+        };
         list.name = c.name.clone();
         list.icon = c.icon.clone();
         list.collapsed = c.collapsed;
         list.critical = c.critical;
-        list.services
-            .sort_by_key(|s| c.services.iter().position(|x| x.id == s.id).unwrap_or(usize::MAX));
+        list.services.sort_by_key(|s| {
+            c.services
+                .iter()
+                .position(|x| x.id == s.id)
+                .unwrap_or(usize::MAX)
+        });
     }
 }
 
@@ -543,9 +607,18 @@ pub async fn probe_service(
     check_block: bool,
     memory: &BlockMemory,
 ) -> ServiceStatus {
-    let block = check_block.then(|| BlockCheck { memory: memory.clone() });
-    let ep_statuses =
-        probe_service_endpoints(svc.id.as_str(), &svc.endpoints, clients, sem, timeout_ms, block).await;
+    let block = check_block.then(|| BlockCheck {
+        memory: memory.clone(),
+    });
+    let ep_statuses = probe_service_endpoints(
+        svc.id.as_str(),
+        &svc.endpoints,
+        clients,
+        sem,
+        timeout_ms,
+        block,
+    )
+    .await;
     let svc_state = worst_state(&ep_statuses.iter().map(|e| e.state).collect::<Vec<_>>());
     ServiceStatus {
         id: svc.id.clone(),
@@ -574,7 +647,10 @@ async fn probe_service_endpoints(
         let block = block.clone();
         set.spawn(async move {
             let _guard = permit.acquire().await.expect("semaphore open");
-            (idx, probe_endpoint(&clients, &host, port, timeout_ms, block.as_ref()).await)
+            (
+                idx,
+                probe_endpoint(&clients, &host, port, timeout_ms, block.as_ref()).await,
+            )
         });
     }
 
@@ -590,8 +666,12 @@ async fn probe_service_endpoints(
         .enumerate()
         .map(|(idx, ep)| {
             let read = collected[idx];
-            let Reading { state, latency_ms, cause, reason } =
-                read.unwrap_or(Reading::new(ServiceState::Checking, None));
+            let Reading {
+                state,
+                latency_ms,
+                cause,
+                reason,
+            } = read.unwrap_or(Reading::new(ServiceState::Checking, None));
             EndpointStatus {
                 id: ep.id.clone(),
                 host: ep.host.clone(),
@@ -609,7 +689,7 @@ async fn probe_service_endpoints(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Endpoint, Service, ServiceList, Config};
+    use crate::models::{Config, Endpoint, Service, ServiceList};
 
     fn ep_status(state: ServiceState) -> EndpointStatus {
         EndpointStatus {
@@ -658,22 +738,40 @@ mod tests {
         assert_eq!(classify(false, 443, true), ServiceState::Up);
         assert_eq!(classify(false, 443, false), ServiceState::Blocked);
         assert_eq!(classify(false, 465, true), ServiceState::Up);
-        assert_eq!(classify(false, 465, false), ServiceState::Reachable, "mail doesn't speak HTTPS");
+        assert_eq!(
+            classify(false, 465, false),
+            ServiceState::Reachable,
+            "mail doesn't speak HTTPS"
+        );
         assert_eq!(classify(true, 443, true), ServiceState::Up);
-        assert_eq!(classify(true, 443, false), ServiceState::Down, "a proxy hides a block");
+        assert_eq!(
+            classify(true, 443, false),
+            ServiceState::Down,
+            "a proxy hides a block"
+        );
     }
 
     /// A CDN's block page is a 403 from that CDN that says so; a challenge, a plain 403, a 5xx error
     /// page or another server's 403 is not.
     #[test]
     fn cdn_block_pages_are_recognised() {
-        let cf = "<title>Attention Required! | Cloudflare</title><h2>Sorry, you have been blocked</h2>\
+        let cf =
+            "<title>Attention Required! | Cloudflare</title><h2>Sorry, you have been blocked</h2>\
                   <span>Cloudflare Ray ID: <strong>0000000000000000</strong></span>";
         let cf_1020 = r#"<div id="cf-error-details"><h1>Access denied</h1> Error code 1020</div>"#;
         let akamai = "<H1>Access Denied</H1> You don't have permission to access this server. Reference&#32;&#35;18.2";
-        assert_eq!(block_cause(403, Some("cloudflare"), cf), Some(BlockCause::Cloudflare));
-        assert_eq!(block_cause(403, Some("Cloudflare"), cf_1020), Some(BlockCause::Cloudflare));
-        assert_eq!(block_cause(403, Some("AkamaiGHost"), akamai), Some(BlockCause::Akamai));
+        assert_eq!(
+            block_cause(403, Some("cloudflare"), cf),
+            Some(BlockCause::Cloudflare)
+        );
+        assert_eq!(
+            block_cause(403, Some("Cloudflare"), cf_1020),
+            Some(BlockCause::Cloudflare)
+        );
+        assert_eq!(
+            block_cause(403, Some("AkamaiGHost"), akamai),
+            Some(BlockCause::Akamai)
+        );
         assert_eq!(
             block_cause(403, Some("AkamaiGHost"), &akamai.to_uppercase()),
             Some(BlockCause::Akamai),
@@ -681,14 +779,47 @@ mod tests {
         );
         // Every response through Cloudflare says `server: cloudflare`: the origin's own 403 page
         // (no Cloudflare error page around it) is not a block of our IP.
-        assert_eq!(block_cause(403, Some("cloudflare"), "<h1>Access denied</h1> Sign in first."), None);
-        assert_eq!(block_cause(403, Some("AkamaiGHost"), "<h1>Access Denied</h1> No Reference here"), None);
-        assert_eq!(block_cause(403, Some("cloudflare"), "Just a moment... Checking your browser"), None);
+        assert_eq!(
+            block_cause(
+                403,
+                Some("cloudflare"),
+                "<h1>Access denied</h1> Sign in first."
+            ),
+            None
+        );
+        assert_eq!(
+            block_cause(
+                403,
+                Some("AkamaiGHost"),
+                "<h1>Access Denied</h1> No Reference here"
+            ),
+            None
+        );
+        assert_eq!(
+            block_cause(
+                403,
+                Some("cloudflare"),
+                "Just a moment... Checking your browser"
+            ),
+            None
+        );
         assert_eq!(block_cause(403, Some("AkamaiGHost"), "Forbidden"), None);
         assert_eq!(block_cause(403, Some("cloudflare"), "Forbidden"), None);
-        assert_eq!(block_cause(520, Some("cloudflare"), cf), None, "only a 403 is a block");
-        assert_eq!(block_cause(403, Some("nginx"), cf), None, "not from a known CDN");
-        assert_eq!(block_cause(403, Some("cloudflare"), akamai), None, "each CDN's own wording");
+        assert_eq!(
+            block_cause(520, Some("cloudflare"), cf),
+            None,
+            "only a 403 is a block"
+        );
+        assert_eq!(
+            block_cause(403, Some("nginx"), cf),
+            None,
+            "not from a known CDN"
+        );
+        assert_eq!(
+            block_cause(403, Some("cloudflare"), akamai),
+            None,
+            "each CDN's own wording"
+        );
         assert_eq!(block_cause(403, None, cf), None);
     }
 
@@ -698,11 +829,31 @@ mod tests {
     fn a_403_is_read_once_per_ip() {
         use BlockCause::*;
         let blocked = Some(Known::Blocked(Cloudflare));
-        assert_eq!(verdict(Some(Cloudflare), None), Verdict::Read, "never read for this IP");
-        assert_eq!(verdict(Some(Cloudflare), blocked), Verdict::Blocked(Cloudflare), "known block: no GET");
-        assert_eq!(verdict(Some(Cloudflare), Some(Known::Clear)), Verdict::Up, "read and clear: no GET");
-        assert_eq!(verdict(Some(Akamai), blocked), Verdict::Read, "another CDN answers now");
-        assert_eq!(verdict(None, blocked), Verdict::Up, "no 403 any more: the block lifted");
+        assert_eq!(
+            verdict(Some(Cloudflare), None),
+            Verdict::Read,
+            "never read for this IP"
+        );
+        assert_eq!(
+            verdict(Some(Cloudflare), blocked),
+            Verdict::Blocked(Cloudflare),
+            "known block: no GET"
+        );
+        assert_eq!(
+            verdict(Some(Cloudflare), Some(Known::Clear)),
+            Verdict::Up,
+            "read and clear: no GET"
+        );
+        assert_eq!(
+            verdict(Some(Akamai), blocked),
+            Verdict::Read,
+            "another CDN answers now"
+        );
+        assert_eq!(
+            verdict(None, blocked),
+            Verdict::Up,
+            "no 403 any more: the block lifted"
+        );
         assert_eq!(verdict(None, None), Verdict::Up);
     }
 
@@ -730,7 +881,12 @@ mod tests {
         let m = BlockMemory::default();
         let started = m.epoch(); // a probe begins on the VPN
         m.clear(); // the VPN is switched off
-        m.remember("a.com", 443, Known::Blocked(BlockCause::Cloudflare), started);
+        m.remember(
+            "a.com",
+            443,
+            Known::Blocked(BlockCause::Cloudflare),
+            started,
+        );
         assert_eq!(m.get("a.com", 443), None, "the old answer is not kept");
         m.remember("a.com", 443, Known::Clear, m.epoch());
         m.forget("a.com", 443, started); // a stale forget changes nothing either
@@ -740,7 +896,10 @@ mod tests {
     /// The memory is dropped when the app turns cut off, once, and not while it stays so.
     #[test]
     fn going_cut_off_clears_the_block_memory_once() {
-        let (flag, m) = (std::sync::atomic::AtomicBool::new(false), BlockMemory::default());
+        let (flag, m) = (
+            std::sync::atomic::AtomicBool::new(false),
+            BlockMemory::default(),
+        );
         let blocked = Known::Blocked(BlockCause::Cloudflare);
         m.remember("a.com", 443, blocked, m.epoch());
         note_cut_off(&flag, &m, false);
@@ -749,7 +908,11 @@ mod tests {
         assert_eq!(m.get("a.com", 443), None, "cut off: cleared");
         m.remember("a.com", 443, blocked, m.epoch());
         note_cut_off(&flag, &m, true);
-        assert_eq!(m.get("a.com", 443), Some(blocked), "still cut off: not cleared again");
+        assert_eq!(
+            m.get("a.com", 443),
+            Some(blocked),
+            "still cut off: not cleared again"
+        );
     }
 
     #[test]
@@ -760,7 +923,7 @@ mod tests {
         assert_eq!(worst_state(&[Up, Checking]), Checking);
         assert_eq!(worst_state(&[Up]), Up);
         assert_eq!(worst_state(&[]), Checking); // empty → Checking
-        // Among settled non-failures, a single Up promotes the dot to green.
+                                                // Among settled non-failures, a single Up promotes the dot to green.
         assert_eq!(worst_state(&[Up, Reachable]), Up); // mixed → green, not blue
         assert_eq!(worst_state(&[Reachable, Reachable]), Reachable); // all wildcard → blue
         assert_eq!(worst_state(&[Reachable, Checking]), Checking); // still probing
@@ -810,7 +973,7 @@ mod tests {
         assert!(svc_status(&[Down, Blocked]).fully_failing());
         assert!(!svc_status(&[Down, Up]).fully_failing());
         assert!(!svc_status(&[Checking, Down]).fully_failing()); // Checking is not a failure
-        assert!(!svc_status(&[]).fully_failing());               // empty endpoints → not failing
+        assert!(!svc_status(&[]).fully_failing()); // empty endpoints → not failing
     }
 
     #[test]
@@ -846,10 +1009,17 @@ mod tests {
         sync_layout(&mut snap, &cfg);
 
         let ids = |l: &[ListStatus]| l.iter().map(|x| x.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(&snap.lists), cfg.lists.iter().map(|x| x.id.clone()).collect::<Vec<_>>());
+        assert_eq!(
+            ids(&snap.lists),
+            cfg.lists.iter().map(|x| x.id.clone()).collect::<Vec<_>>()
+        );
         assert!(snap.lists[0].collapsed);
         let moved = &snap.lists[last].services;
-        assert_eq!(moved.last().unwrap().id, marked, "service order follows config");
+        assert_eq!(
+            moved.last().unwrap().id,
+            marked,
+            "service order follows config"
+        );
         assert_eq!(moved.last().unwrap().state, ServiceState::Up, "status kept");
     }
 
@@ -895,8 +1065,14 @@ mod tests {
         let lists = checking_lists(&config);
         assert_eq!(lists.len(), 1);
         assert!(!lists[0].all_down);
-        assert!(lists[0].services.iter().all(|s| s.state == ServiceState::Checking));
-        assert!(lists[0].services.iter().all(|s| s.endpoints.iter().all(|e| e.state == ServiceState::Checking)));
+        assert!(lists[0]
+            .services
+            .iter()
+            .all(|s| s.state == ServiceState::Checking));
+        assert!(lists[0].services.iter().all(|s| s
+            .endpoints
+            .iter()
+            .all(|e| e.state == ServiceState::Checking)));
         // The emit_checking payload is the placeholder the frontend must never diff (ADR-0029).
         assert!(!is_settled(&lists));
     }
@@ -911,7 +1087,11 @@ mod tests {
 
         assert_eq!(status.id, svc.id);
         assert_eq!(status.endpoints.len(), 1, "one endpoint in, one status out");
-        assert_eq!(status.state, ServiceState::Down, "refused TCP → worst-wins Down");
+        assert_eq!(
+            status.state,
+            ServiceState::Down,
+            "refused TCP → worst-wins Down"
+        );
         assert_eq!(status.endpoints[0].reason, Some(FailReason::Refused));
         assert!(status.fully_failing());
     }
@@ -948,11 +1128,23 @@ mod tests {
     fn severity_critical_down_is_red() {
         use ServiceState::*;
         // Critical list fully down → Red
-        assert_eq!(overall_severity(&[list_status_ex(&[&[Down, Down]], true), list_status(&[&[Up]])]), Severity::Red);
+        assert_eq!(
+            overall_severity(&[
+                list_status_ex(&[&[Down, Down]], true),
+                list_status(&[&[Up]])
+            ]),
+            Severity::Red
+        );
         // Non-critical list fully down → Yellow
-        assert_eq!(overall_severity(&[list_status(&[&[Down, Down]]), list_status(&[&[Up]])]), Severity::Yellow);
+        assert_eq!(
+            overall_severity(&[list_status(&[&[Down, Down]]), list_status(&[&[Up]])]),
+            Severity::Yellow
+        );
         // All up → Green
-        assert_eq!(overall_severity(&[list_status(&[&[Up]]), list_status(&[&[Up]])]), Severity::Green);
+        assert_eq!(
+            overall_severity(&[list_status(&[&[Up]]), list_status(&[&[Up]])]),
+            Severity::Green
+        );
     }
 
     #[test]
@@ -962,7 +1154,10 @@ mod tests {
         assert!(is_settled(&[list_status(&[&[Up, Down]])]));
         // One probe still in flight anywhere → the whole snapshot is a placeholder.
         assert!(!is_settled(&[list_status(&[&[Up, Checking]])]));
-        assert!(!is_settled(&[list_status(&[&[Down]]), list_status(&[&[Checking]])]));
+        assert!(!is_settled(&[
+            list_status(&[&[Down]]),
+            list_status(&[&[Checking]])
+        ]));
         // Nothing to wait for.
         assert!(is_settled(&[]));
     }
@@ -971,11 +1166,20 @@ mod tests {
     fn is_cut_off_matrix() {
         use ServiceState::*;
         // Screenshot case: every real endpoint Blocked, one wildcard Reachable among them → true.
-        assert!(is_cut_off(&[list_status(&[&[Blocked, Blocked], &[Reachable]])]));
+        assert!(is_cut_off(&[list_status(&[
+            &[Blocked, Blocked],
+            &[Reachable]
+        ])]));
         // Wifi-off: everything Down → true.
-        assert!(is_cut_off(&[list_status(&[&[Down, Down]]), list_status(&[&[Down]])]));
+        assert!(is_cut_off(&[
+            list_status(&[&[Down, Down]]),
+            list_status(&[&[Down]])
+        ]));
         // One endpoint Up among failures → not cut off, even though its service dot is worse.
-        assert!(!is_cut_off(&[list_status(&[&[Down, Down]]), list_status(&[&[Up]])]));
+        assert!(!is_cut_off(&[
+            list_status(&[&[Down, Down]]),
+            list_status(&[&[Up]])
+        ]));
         // Any endpoint still Checking (mid-probe) → not cut off yet.
         assert!(!is_cut_off(&[list_status(&[&[Down, Checking]])]));
         // All Reachable, no real failure → not cut off (TCP reached something, wildcards can't
@@ -998,7 +1202,10 @@ mod tests {
         assert!(!is_cut_off(&lists));
         assert!(lists[0].all_down, "a CDN-blocked list still reads all down");
         // Without a cause (interception), the same states are cut off.
-        assert!(is_cut_off(&[list_status(&[&[Blocked], &[Blocked]]), list_status(&[&[Down]])]));
+        assert!(is_cut_off(&[
+            list_status(&[&[Blocked], &[Blocked]]),
+            list_status(&[&[Down]])
+        ]));
     }
 
     #[test]
@@ -1006,6 +1213,9 @@ mod tests {
         use ServiceState::*;
         // Non-critical list, but every endpoint everywhere is Blocked/Down → cut off → Red,
         // not the Yellow that a plain all_down non-critical list would get.
-        assert_eq!(overall_severity(&[list_status(&[&[Blocked, Down]])]), Severity::Red);
+        assert_eq!(
+            overall_severity(&[list_status(&[&[Blocked, Down]])]),
+            Severity::Red
+        );
     }
 }

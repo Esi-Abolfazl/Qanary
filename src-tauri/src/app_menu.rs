@@ -32,9 +32,8 @@ fn action_of(id: &str) -> Option<&str> {
 }
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
-    let item = |(id, label, keys): (&str, &str, &str)| {
-        MenuItem::with_id(app, id, label, true, Some(keys))
-    };
+    let item =
+        |(id, label, keys): (&str, &str, &str)| MenuItem::with_id(app, id, label, true, Some(keys));
     let menu = Menu::default(app)?;
     let items = menu.items()?;
     // Default layout: [app menu, File, Edit, View, Window, Help]. The app menu starts
@@ -43,11 +42,19 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         let sep = PredefinedMenuItem::separator(app)?;
         app_menu.insert_items(&[&item(SETTINGS)?, &sep], 2)?;
     }
-    if let Some(file) = items.iter().filter_map(|i| i.as_submenu()).find(|s| s.text().is_ok_and(|t| t == "File")) {
+    if let Some(file) = items
+        .iter()
+        .filter_map(|i| i.as_submenu())
+        .find(|s| s.text().is_ok_and(|t| t == "File"))
+    {
         let sep = PredefinedMenuItem::separator(app)?;
         file.insert_items(&[&item(NEW_LIST)?, &item(EDIT_ORDER)?, &sep], 0)?;
     }
-    if let Some(view) = items.iter().filter_map(|i| i.as_submenu()).find(|s| s.text().is_ok_and(|t| t == "View")) {
+    if let Some(view) = items
+        .iter()
+        .filter_map(|i| i.as_submenu())
+        .find(|s| s.text().is_ok_and(|t| t == "View"))
+    {
         let sep = PredefinedMenuItem::separator(app)?;
         view.insert_items(&[&item(REFRESH)?, &sep], 0)?;
     }
@@ -57,7 +64,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             crate::commands::refresh_now(app.clone());
             return;
         }
-        let Some(action) = action_of(event.id().as_ref()) else { return };
+        let Some(action) = action_of(event.id().as_ref()) else {
+            return;
+        };
         crate::tray::show_window(app);
         let _ = app.emit(EVENT_MENU, action);
     });

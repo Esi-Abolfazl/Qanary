@@ -66,8 +66,12 @@ impl TrayStyle {
     }
 }
 
-const ALL_STYLES: [TrayStyle; 4] =
-    [TrayStyle::Rings, TrayStyle::Pulse, TrayStyle::RingsFilled, TrayStyle::PulseFilled];
+const ALL_STYLES: [TrayStyle; 4] = [
+    TrayStyle::Rings,
+    TrayStyle::Pulse,
+    TrayStyle::RingsFilled,
+    TrayStyle::PulseFilled,
+];
 
 fn style_id(style: TrayStyle) -> u8 {
     ALL_STYLES.iter().position(|s| *s == style).unwrap_or(0) as u8
@@ -79,7 +83,10 @@ fn style_id(style: TrayStyle) -> u8 {
 static MENU_LINES: Mutex<Vec<ListLine>> = Mutex::new(Vec::new());
 
 fn current_style() -> TrayStyle {
-    ALL_STYLES.get(STYLE.load(Ordering::SeqCst) as usize).copied().unwrap_or_default()
+    ALL_STYLES
+        .get(STYLE.load(Ordering::SeqCst) as usize)
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Context-menu item identifiers.
@@ -159,8 +166,14 @@ struct Plate {
     corner: f32,
 }
 /// Pulse sits on a rounded square, Rings on a circle.
-const PLATE_SQUARE: Plate = Plate { half: 11.0, corner: 4.8 };
-const PLATE_ROUND: Plate = Plate { half: 11.0, corner: 11.0 };
+const PLATE_SQUARE: Plate = Plate {
+    half: 11.0,
+    corner: 4.8,
+};
+const PLATE_ROUND: Plate = Plate {
+    half: 11.0,
+    corner: 11.0,
+};
 
 /// The picture a style draws; `TrayStyle` adds whether it sits on a filled plate.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -186,13 +199,29 @@ type Gap = ((f32, f32), (f32, f32), f32);
 enum Prim {
     /// A circle outline around the box centre. `round`: the dashes have round ends, so a dash
     /// shorter than the stroke is wide reads as a dot; otherwise they are butt-capped.
-    Ring { r: f32, w: f32, a: f32, dash: Option<(f32, f32)>, round: bool },
+    Ring {
+        r: f32,
+        w: f32,
+        a: f32,
+        dash: Option<(f32, f32)>,
+        round: bool,
+    },
     /// A polyline with round caps and joins.
     /// `k` shrinks the points toward the box centre (1.0 = as written); `w` is in
     /// box units, already final.
-    Line { pts: &'static [(f32, f32)], w: f32, a: f32, k: f32 },
+    Line {
+        pts: &'static [(f32, f32)],
+        w: f32,
+        a: f32,
+        k: f32,
+    },
     /// A rounded-square outline around the box centre (`half` = half the side).
-    Frame { half: f32, corner: f32, w: f32, a: f32 },
+    Frame {
+        half: f32,
+        corner: f32,
+        w: f32,
+        a: f32,
+    },
     /// A solid dot of opacity `a`.
     Dot { x: f32, y: f32, r: f32, a: f32 },
     /// A solid, round-ended part of a circle outline around (`cx`, `cy`): `span` radians from
@@ -212,8 +241,22 @@ enum Prim {
 const RING_W: f32 = 1.9;
 
 // Pulse traces (the in-app `BEAT_OK` / `BEAT_WARN`, as points) and the X of the Alarm look.
-const BEAT_OK: &[(f32, f32)] = &[(2., 12.), (6., 12.), (9., 3.), (15., 21.), (18., 12.), (22., 12.)];
-const BEAT_WARN: &[(f32, f32)] = &[(2., 12.), (10., 12.), (12., 8.), (15., 16.), (17., 12.), (22., 12.)];
+const BEAT_OK: &[(f32, f32)] = &[
+    (2., 12.),
+    (6., 12.),
+    (9., 3.),
+    (15., 21.),
+    (18., 12.),
+    (22., 12.),
+];
+const BEAT_WARN: &[(f32, f32)] = &[
+    (2., 12.),
+    (10., 12.),
+    (12., 8.),
+    (15., 16.),
+    (17., 12.),
+    (22., 12.),
+];
 const CROSS_A: &[(f32, f32)] = &[(9., 8.), (15., 16.)];
 const CROSS_B: &[(f32, f32)] = &[(15., 8.), (9., 16.)];
 /// The Pulse icon sits in a rounded square: the frame, and the trace shrunk to fit inside it.
@@ -239,10 +282,29 @@ fn wifi_off(k: f32, arc_w: f32, bar_w: f32, dot_r: f32, gap_r: f32) -> Vec<Prim>
     let clear = Some((fit(WIFI_BAR[0]), fit(WIFI_BAR[1]), gap_r));
     let mut v: Vec<Prim> = WIFI_ARCS
         .iter()
-        .map(|&(r, a)| Prim::Arc { cx, cy, r: r * k, w: arc_w, a, from: 1.25 * PI, span: 0.5 * PI, clear })
+        .map(|&(r, a)| Prim::Arc {
+            cx,
+            cy,
+            r: r * k,
+            w: arc_w,
+            a,
+            from: 1.25 * PI,
+            span: 0.5 * PI,
+            clear,
+        })
         .collect();
-    v.push(Prim::Dot { x: cx, y: cy, r: dot_r, a: 1.0 });
-    v.push(Prim::Line { pts: WIFI_BAR, w: bar_w, a: 1.0, k });
+    v.push(Prim::Dot {
+        x: cx,
+        y: cy,
+        r: dot_r,
+        a: 1.0,
+    });
+    v.push(Prim::Line {
+        pts: WIFI_BAR,
+        w: bar_w,
+        a: 1.0,
+        k,
+    });
     v
 }
 
@@ -253,7 +315,14 @@ fn wifi_bare() -> Vec<Prim> {
 
 /// A Pulse "dead line": two dots each side of the X, which sits between them.
 fn dead_line(xs: [f32; 4]) -> Vec<Prim> {
-    xs.into_iter().map(|x| Prim::Dot { x, y: 12.0, r: 0.95, a: 0.85 }).collect()
+    xs.into_iter()
+        .map(|x| Prim::Dot {
+            x,
+            y: 12.0,
+            r: 0.95,
+            a: 0.85,
+        })
+        .collect()
 }
 
 /// The shapes for one style + mood. Opacities are higher than the app's: the app draws on a
@@ -261,12 +330,23 @@ fn dead_line(xs: [f32; 4]) -> Vec<Prim> {
 /// where rings at half strength read as dull and muddy.
 /// Dashed rings are dotted: the dash is shorter than the stroke is wide, with round ends.
 fn prims(glyph: Glyph, mood: Mood) -> Vec<Prim> {
-    let ring = |r, a, dash| Prim::Ring { r, w: RING_W, a, dash, round: dash.is_some() };
+    let ring = |r, a, dash| Prim::Ring {
+        r,
+        w: RING_W,
+        a,
+        dash,
+        round: dash.is_some(),
+    };
     match (glyph, mood) {
         // Offline on Pulse keeps the rounded square, like every other Pulse state, with the Wi-Fi
         // inside it; Rings keeps a plain outer ring around its Wi-Fi.
         (Glyph::Pulse, Mood::Offline) => {
-            let mut v = vec![Prim::Frame { half: FRAME_HALF, corner: FRAME_CORNER, w: RING_W, a: 0.9 }];
+            let mut v = vec![Prim::Frame {
+                half: FRAME_HALF,
+                corner: FRAME_CORNER,
+                w: RING_W,
+                a: 0.9,
+            }];
             v.extend(wifi_bare());
             v
         }
@@ -276,13 +356,27 @@ fn prims(glyph: Glyph, mood: Mood) -> Vec<Prim> {
             v
         }
         (Glyph::Rings, Mood::Ok | Mood::Busy) => {
-            vec![ring(3.2, 1.0, None), ring(6.8, 0.9, None), ring(10.6, 0.8, None)]
+            vec![
+                ring(3.2, 1.0, None),
+                ring(6.8, 0.9, None),
+                ring(10.6, 0.8, None),
+            ]
         }
         (Glyph::Rings, Mood::Warn) => vec![
             ring(6.8, 1.0, None),
             ring(10.6, 0.85, Some((1.1, 4.02))),
-            Prim::Line { pts: BANG, w: 2.0, a: 1.0, k: 1.0 },
-            Prim::Dot { x: 12.0, y: 15.6, r: 1.2, a: 1.0 },
+            Prim::Line {
+                pts: BANG,
+                w: 2.0,
+                a: 1.0,
+                k: 1.0,
+            },
+            Prim::Dot {
+                x: 12.0,
+                y: 15.6,
+                r: 1.2,
+                a: 1.0,
+            },
         ],
         // Dash periods divide each circumference evenly (5, 10 and 14 dots), so there is no
         // odd-sized gap where the pattern meets itself.
@@ -293,8 +387,18 @@ fn prims(glyph: Glyph, mood: Mood) -> Vec<Prim> {
         ],
         // Pulse: every other state sits inside the same rounded square.
         (Glyph::Pulse, mood) => {
-            let line = |pts, a, k| Prim::Line { pts, w: PULSE_W, a, k };
-            let mut v = vec![Prim::Frame { half: FRAME_HALF, corner: FRAME_CORNER, w: RING_W, a: 0.9 }];
+            let line = |pts, a, k| Prim::Line {
+                pts,
+                w: PULSE_W,
+                a,
+                k,
+            };
+            let mut v = vec![Prim::Frame {
+                half: FRAME_HALF,
+                corner: FRAME_CORNER,
+                w: RING_W,
+                a: 0.9,
+            }];
             if mood == Mood::Warn {
                 v.push(line(BEAT_WARN, 1.0, PULSE_FIT));
             } else if mood == Mood::Alarm {
@@ -315,18 +419,33 @@ const FILLED_RING_W: f32 = 1.7;
 /// The glyph for the filled look: the same pictures, sized to sit inside the plate. They are cut
 /// out of the plate, so opacities are a little higher than on the bare menu bar.
 fn filled_prims(glyph: Glyph, mood: Mood) -> Vec<Prim> {
-    let ring = |r, a, dash| Prim::Ring { r, w: FILLED_RING_W, a, dash, round: dash.is_some() };
+    let ring = |r, a, dash| Prim::Ring {
+        r,
+        w: FILLED_RING_W,
+        a,
+        dash,
+        round: dash.is_some(),
+    };
     let line = |pts, w, a, k| Prim::Line { pts, w, a, k };
     match (glyph, mood) {
         (_, Mood::Offline) => wifi_off(0.72, 1.7, 2.0, 1.1, 2.6),
         (Glyph::Rings, Mood::Ok | Mood::Busy) => {
-            vec![ring(2.3, 1.0, None), ring(5.0, 0.85, None), ring(7.7, 0.65, None)]
+            vec![
+                ring(2.3, 1.0, None),
+                ring(5.0, 0.85, None),
+                ring(7.7, 0.65, None),
+            ]
         }
         (Glyph::Rings, Mood::Warn) => vec![
             ring(5.0, 0.9, None),
             ring(7.7, 0.65, Some((0.8, 3.23))),
             line(BANG, 1.7, 1.0, 0.72),
-            Prim::Dot { x: 12.0, y: 14.6, r: 1.0, a: 1.0 },
+            Prim::Dot {
+                x: 12.0,
+                y: 14.6,
+                r: 1.0,
+                a: 1.0,
+            },
         ],
         // The bare alarm's dotted rings with the outer one dropped, as holes in the plate. Same dot
         // counts as the bare icon (5 and 10); the periods divide each circumference evenly.
@@ -353,7 +472,13 @@ fn filled_prims(glyph: Glyph, mood: Mood) -> Vec<Prim> {
 /// Opacity of one shape at a point of the 24-unit box (0 = outside it).
 fn prim_alpha(p: &Prim, x: f32, y: f32) -> f32 {
     match *p {
-        Prim::Ring { r, w, a, dash, round } => {
+        Prim::Ring {
+            r,
+            w,
+            a,
+            dash,
+            round,
+        } => {
             let (dx, dy) = (x - CENTER, y - CENTER);
             let off_ring = (dx * dx + dy * dy).sqrt() - r;
             if off_ring.abs() > w / 2.0 {
@@ -369,7 +494,11 @@ fn prim_alpha(p: &Prim, x: f32, y: f32) -> f32 {
                 if round {
                     // A dash with round ends: a pixel counts when it is within half the stroke
                     // of the dash's centre line, measured along the ring and across it.
-                    let along = if pos <= on { 0.0 } else { (pos - on).min(on + off - pos) };
+                    let along = if pos <= on {
+                        0.0
+                    } else {
+                        (pos - on).min(on + off - pos)
+                    };
                     if (along * along + off_ring * off_ring).sqrt() > w / 2.0 {
                         return 0.0;
                     }
@@ -381,7 +510,8 @@ fn prim_alpha(p: &Prim, x: f32, y: f32) -> f32 {
         }
         Prim::Line { pts, w, a, k } => {
             // Distance to the nearest point on the polyline.
-            let fit = |(px, py): (f32, f32)| (CENTER + (px - CENTER) * k, CENTER + (py - CENTER) * k);
+            let fit =
+                |(px, py): (f32, f32)| (CENTER + (px - CENTER) * k, CENTER + (py - CENTER) * k);
             let mut best = f32::MAX;
             for seg in pts.windows(2) {
                 let ((ax, ay), (bx, by)) = (fit(seg[0]), fit(seg[1]));
@@ -410,7 +540,16 @@ fn prim_alpha(p: &Prim, x: f32, y: f32) -> f32 {
                 0.0
             }
         }
-        Prim::Arc { cx, cy, r, w, a, from, span, clear } => {
+        Prim::Arc {
+            cx,
+            cy,
+            r,
+            w,
+            a,
+            from,
+            span,
+            clear,
+        } => {
             if let Some(((ax, ay), (bx, by), radius)) = clear {
                 let (vx, vy) = (bx - ax, by - ay);
                 let t = (((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
@@ -448,10 +587,19 @@ fn checking_frame(style: TrayStyle, pulse: f32) -> tauri::image::Image<'static> 
     render(style, Mood::Busy, COLOR_CHECKING, pulse)
 }
 
-fn render(style: TrayStyle, mood: Mood, rgb: (u8, u8, u8), pulse: f32) -> tauri::image::Image<'static> {
+fn render(
+    style: TrayStyle,
+    mood: Mood,
+    rgb: (u8, u8, u8),
+    pulse: f32,
+) -> tauri::image::Image<'static> {
     let (glyph, filled) = split(style);
     if filled {
-        let plate = if glyph == Glyph::Rings { &PLATE_ROUND } else { &PLATE_SQUARE };
+        let plate = if glyph == Glyph::Rings {
+            &PLATE_ROUND
+        } else {
+            &PLATE_SQUARE
+        };
         draw_icon(&filled_prims(glyph, mood), rgb, pulse, Some(plate))
     } else {
         draw_icon(&prims(glyph, mood), rgb, pulse, None)
@@ -509,8 +657,15 @@ pub fn update_icon(app: &AppHandle) {
     let (action, generation) = {
         let _icon = ICON.lock().unwrap();
         let state = app.state::<crate::state::AppState>();
-        let live = state.snapshot.lock().unwrap().as_ref().map(|s| (s.overall, s.cut_off, s.settled));
-        let Some((sev, cut_off, settled)) = live else { return };
+        let live = state
+            .snapshot
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|s| (s.overall, s.cut_off, s.settled));
+        let Some((sev, cut_off, settled)) = live else {
+            return;
+        };
         let action = icon_action(settled, CHECKING.load(Ordering::SeqCst));
         if action != IconAction::KeepBreathing {
             ANIM_GEN.fetch_add(1, Ordering::SeqCst); // stop any breathing loop
@@ -618,7 +773,17 @@ fn dot_icon(dot: Dot) -> Image<'static> {
         Dot::Checking => COLOR_CHECKING,
     };
     // macOS shows menu icons 18 pt square; the dot fills about two thirds of that.
-    draw_icon(&[Prim::Dot { x: CENTER, y: CENTER, r: 8.0, a: 1.0 }], rgb, 1.0, None)
+    draw_icon(
+        &[Prim::Dot {
+            x: CENTER,
+            y: CENTER,
+            r: 8.0,
+            a: 1.0,
+        }],
+        rgb,
+        1.0,
+        None,
+    )
 }
 
 /// The tray menu: one row per list (a coloured dot and "name · 3/5"), then the fixed actions.
@@ -637,9 +802,27 @@ fn build_menu(app: &AppHandle, lines: &[ListLine]) -> tauri::Result<Menu<tauri::
     if !lines.is_empty() {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
-    menu.append(&MenuItem::with_id(app, ID_SHOW_HIDE, "Show / Hide", true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, ID_REFRESH, "Refresh now", true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, ID_QUIT, "Quit", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        ID_SHOW_HIDE,
+        "Show / Hide",
+        true,
+        None::<&str>,
+    )?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        ID_REFRESH,
+        "Refresh now",
+        true,
+        None::<&str>,
+    )?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        ID_QUIT,
+        "Quit",
+        true,
+        None::<&str>,
+    )?)?;
     Ok(menu)
 }
 
@@ -710,9 +893,13 @@ pub fn note_blur() {
 /// on another Space, also counts as visible, so ask for focus. The click itself can take the focus
 /// first (it does on Windows), so a window that lost it a moment ago still counts.
 fn icon_clicked(app: &AppHandle) {
-    let Some(win) = app.get_webview_window("main") else { return };
-    let just_blurred =
-        BLURRED_AT.lock().unwrap().is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let just_blurred = BLURRED_AT
+        .lock()
+        .unwrap()
+        .is_some_and(|at| at.elapsed() < Duration::from_millis(500));
     if win.is_visible().unwrap_or(false) && (just_blurred || win.is_focused().unwrap_or(false)) {
         let _ = win.hide();
     } else {
@@ -803,7 +990,11 @@ mod tests {
         let (r, g, b, a) = at(&img, CENTER + 6.8, CENTER);
         assert_eq!((r, g, b), COLOR_OK);
         assert!(a > 150, "ring should be mostly opaque, got {a}");
-        assert_eq!(at(&img, CENTER, CENTER).3, 0, "centre of the rings is empty");
+        assert_eq!(
+            at(&img, CENTER, CENTER).3,
+            0,
+            "centre of the rings is empty"
+        );
     }
 
     /// Pulse: the beat's upward spike peaks at (9, 3) in the full-size trace, shrunk to fit the frame.
@@ -814,22 +1005,42 @@ mod tests {
         let (r, g, b, a) = at(&img, fit(9.0), fit(3.0));
         assert_eq!((r, g, b), COLOR_OK);
         assert_eq!(a, 255);
-        assert_eq!(at(&img, 12.0, 20.0).3, 0, "nothing below the trace's centre section");
+        assert_eq!(
+            at(&img, 12.0, 20.0).3,
+            0,
+            "nothing below the trace's centre section"
+        );
     }
 
     /// Every Pulse state, Offline too, sits in the same rounded-square frame (and Rings has none).
     #[test]
     fn pulse_states_sit_in_a_rounded_square() {
-        for (sev, cut_off) in SEVERITIES.into_iter().map(|s| (s, false)).chain([(Severity::Red, true)]) {
+        for (sev, cut_off) in SEVERITIES
+            .into_iter()
+            .map(|s| (s, false))
+            .chain([(Severity::Red, true)])
+        {
             let img = settled_icon(sev, cut_off, TrayStyle::Pulse);
-            assert!(at(&img, CENTER + FRAME_HALF, CENTER).3 > 150, "{sev:?}/{cut_off}: frame edge");
-            assert!(at(&img, CENTER, CENTER - FRAME_HALF).3 > 150, "{sev:?}/{cut_off}: frame top");
+            assert!(
+                at(&img, CENTER + FRAME_HALF, CENTER).3 > 150,
+                "{sev:?}/{cut_off}: frame edge"
+            );
+            assert!(
+                at(&img, CENTER, CENTER - FRAME_HALF).3 > 150,
+                "{sev:?}/{cut_off}: frame top"
+            );
             // Rounded: the very corner of the square is empty.
             // (A sharp square would be filled here.)
-            assert_eq!(at(&img, CENTER + FRAME_HALF + 0.5, CENTER + FRAME_HALF + 0.5).3, 0);
+            assert_eq!(
+                at(&img, CENTER + FRAME_HALF + 0.5, CENTER + FRAME_HALF + 0.5).3,
+                0
+            );
         }
         let rings = settled_icon(Severity::Green, false, TrayStyle::Rings);
-        assert_eq!(at(&rings, CENTER + FRAME_HALF, CENTER - FRAME_HALF + 2.0).3, 0);
+        assert_eq!(
+            at(&rings, CENTER + FRAME_HALF, CENTER - FRAME_HALF + 2.0).3,
+            0
+        );
     }
 
     /// Cut-off wins over the severity: a gray Wi-Fi whose first dot is the dot of a "!". Rings
@@ -840,9 +1051,17 @@ mod tests {
         for style in STYLES {
             let off = settled_icon(Severity::Red, true, style);
             let alarm = settled_icon(Severity::Red, false, style);
-            let opaque = off.rgba().chunks(4).find(|p| p[3] == 255).expect("an opaque pixel");
+            let opaque = off
+                .rgba()
+                .chunks(4)
+                .find(|p| p[3] == 255)
+                .expect("an opaque pixel");
             assert_eq!((opaque[0], opaque[1], opaque[2]), COLOR_OFFLINE);
-            assert_ne!(off.rgba(), alarm.rgba(), "{style:?}: offline must differ from alarm");
+            assert_ne!(
+                off.rgba(),
+                alarm.rgba(),
+                "{style:?}: offline must differ from alarm"
+            );
 
             let filled = matches!(style, TrayStyle::RingsFilled | TrayStyle::PulseFilled);
             let k = if filled { 0.72 } else { 0.74 };
@@ -859,18 +1078,42 @@ mod tests {
             let drawn = |alpha: u8| if filled { alpha < 100 } else { alpha > 150 };
             // Cleared beside the bar: empty on a bare icon, plate (solid) on a filled one.
             let cleared = |alpha: u8| if filled { alpha > 215 } else { alpha == 0 };
-            assert!(cleared(at(&off, CENTER + near, arc_y(near)).3), "{style:?}: arc cleared beside the bar");
-            assert!(drawn(at(&off, CENTER + far, arc_y(far)).3), "{style:?}: arc drawn away from the bar");
+            assert!(
+                cleared(at(&off, CENTER + near, arc_y(near)).3),
+                "{style:?}: arc cleared beside the bar"
+            );
+            assert!(
+                drawn(at(&off, CENTER + far, arc_y(far)).3),
+                "{style:?}: arc drawn away from the bar"
+            );
         }
         // Pulse offline sits in the rounded-square frame; Rings has a plain outer ring instead.
         let pulse = settled_icon(Severity::Red, true, TrayStyle::Pulse);
-        assert!(at(&pulse, CENTER + FRAME_HALF, CENTER).3 > 150, "Pulse keeps its frame");
+        assert!(
+            at(&pulse, CENTER + FRAME_HALF, CENTER).3 > 150,
+            "Pulse keeps its frame"
+        );
         let rings = settled_icon(Severity::Red, true, TrayStyle::Rings);
-        assert!(at(&rings, CENTER + 10.6, CENTER).3 > 100, "Rings has its outer ring");
-        assert_eq!(at(&rings, CENTER + FRAME_HALF, CENTER - FRAME_HALF + 2.0).3, 0, "and no frame");
+        assert!(
+            at(&rings, CENTER + 10.6, CENTER).3 > 100,
+            "Rings has its outer ring"
+        );
+        assert_eq!(
+            at(&rings, CENTER + FRAME_HALF, CENTER - FRAME_HALF + 2.0).3,
+            0,
+            "and no frame"
+        );
         let off = |style| settled_icon(Severity::Red, true, style).rgba().to_vec();
-        assert_ne!(off(TrayStyle::Rings), off(TrayStyle::Pulse), "the bare looks differ");
-        assert_ne!(off(TrayStyle::RingsFilled), off(TrayStyle::PulseFilled), "Rings' plate is round, Pulse's square");
+        assert_ne!(
+            off(TrayStyle::Rings),
+            off(TrayStyle::Pulse),
+            "the bare looks differ"
+        );
+        assert_ne!(
+            off(TrayStyle::RingsFilled),
+            off(TrayStyle::PulseFilled),
+            "Rings' plate is round, Pulse's square"
+        );
         // Cut-off wins whatever the severity says.
         assert_eq!(
             settled_icon(Severity::Green, true, TrayStyle::Rings).rgba(),
@@ -882,16 +1125,29 @@ mod tests {
     /// (a pixel just past the dash's end is still inside it) and the gap between two is empty.
     #[test]
     fn dotted_rings_have_round_dots_and_empty_gaps() {
-        let ring = |round| Prim::Ring { r: 6.8, w: RING_W, a: 0.8, dash: Some((0.8, 3.47)), round };
+        let ring = |round| Prim::Ring {
+            r: 6.8,
+            w: RING_W,
+            a: 0.8,
+            dash: Some((0.8, 3.47)),
+            round,
+        };
         let at_arc = |u: f32, dr: f32| {
             let th = u / 6.8;
-            (CENTER + (6.8 + dr) * th.cos(), CENTER + (6.8 + dr) * th.sin())
+            (
+                CENTER + (6.8 + dr) * th.cos(),
+                CENTER + (6.8 + dr) * th.sin(),
+            )
         };
         let (x, y) = at_arc(0.4, 0.0); // the first dot's centre
         assert_eq!(prim_alpha(&ring(true), x, y), 0.8);
         let (x, y) = at_arc(0.8 + 0.6, 0.0); // 0.6 past the dash's end: inside the round cap, not the butt
         assert_eq!(prim_alpha(&ring(true), x, y), 0.8, "round end");
-        assert_eq!(prim_alpha(&ring(false), x, y), 0.0, "butt end stops at the dash");
+        assert_eq!(
+            prim_alpha(&ring(false), x, y),
+            0.0,
+            "butt end stops at the dash"
+        );
         let (x, y) = at_arc(0.8 + 3.47 / 2.0, 0.0); // the middle of the gap
         assert_eq!(prim_alpha(&ring(true), x, y), 0.0, "gap");
         let (x, y) = at_arc(0.4, 1.4); // off the ring's band
@@ -904,14 +1160,24 @@ mod tests {
         let img = settled_icon(Severity::Red, false, TrayStyle::Pulse);
         for x in [4.7, 6.8, 17.2, 19.3] {
             let a = at(&img, x, 12.0).3;
-            assert!((100..255).contains(&(a as i32)), "dot at {x}: alpha {a} (70% opaque)");
+            assert!(
+                (100..255).contains(&(a as i32)),
+                "dot at {x}: alpha {a} (70% opaque)"
+            );
         }
         assert_eq!(at(&img, 12.0, 12.0).3, 255, "the X crosses the middle");
         for x in [8.5, 15.5] {
-            assert_eq!(at(&img, x, 12.0).3, 0, "nothing joins a dot to the X at {x}: no dashed line");
+            assert_eq!(
+                at(&img, x, 12.0).3,
+                0,
+                "nothing joins a dot to the X at {x}: no dashed line"
+            );
         }
         let filled = settled_icon(Severity::Red, false, TrayStyle::PulseFilled);
-        assert!(at(&filled, 4.0, 12.0).3 < 150, "filled: the dots are holes in the plate");
+        assert!(
+            at(&filled, 4.0, 12.0).3 < 150,
+            "filled: the dots are holes in the plate"
+        );
     }
 
     /// `init_style` is what the redraw reads back: the config's icon and fill pick one look each.
@@ -936,7 +1202,11 @@ mod tests {
         for style in STYLES {
             for (sev, color) in SEVERITIES.into_iter().zip(want) {
                 let img = settled_icon(sev, false, style);
-                let opaque = img.rgba().chunks(4).find(|p| p[3] == 255).expect("an opaque pixel");
+                let opaque = img
+                    .rgba()
+                    .chunks(4)
+                    .find(|p| p[3] == 255)
+                    .expect("an opaque pixel");
                 assert_eq!((opaque[0], opaque[1], opaque[2]), color);
             }
         }
@@ -950,13 +1220,19 @@ mod tests {
         for style in STYLES {
             for sev in SEVERITIES {
                 let px = settled_icon(sev, false, style).rgba().to_vec();
-                assert!(!seen.contains(&px), "{style:?} / {sev:?} duplicates another icon");
+                assert!(
+                    !seen.contains(&px),
+                    "{style:?} / {sev:?} duplicates another icon"
+                );
                 seen.push(px);
             }
         }
         for style in [TrayStyle::Rings, TrayStyle::RingsFilled] {
             let px = settled_icon(Severity::Red, true, style).rgba().to_vec();
-            assert!(!seen.contains(&px), "{style:?} offline duplicates another icon");
+            assert!(
+                !seen.contains(&px),
+                "{style:?} offline duplicates another icon"
+            );
             seen.push(px);
         }
     }
@@ -970,11 +1246,17 @@ mod tests {
             let key = format!("--{name}:");
             let at = css.find(&key).unwrap_or_else(|| panic!("--{name} missing")) + key.len();
             let value = css[at..].split(';').next().unwrap().trim();
-            if let Some(other) = value.strip_prefix("var(--").and_then(|v| v.strip_suffix(')')) {
+            if let Some(other) = value
+                .strip_prefix("var(--")
+                .and_then(|v| v.strip_suffix(')'))
+            {
                 return token(css, other);
             }
             let hex = |i: usize| u8::from_str_radix(&value[i..i + 2], 16).unwrap();
-            assert!(value.starts_with('#') && value.len() == 7, "--{name}: {value}");
+            assert!(
+                value.starts_with('#') && value.len() == 7,
+                "--{name}: {value}"
+            );
             (hex(1), hex(3), hex(5))
         }
         for (name, rgb) in [
@@ -994,7 +1276,8 @@ mod tests {
         for style in STYLES {
             let bright = checking_frame(style, 1.0);
             let dim = checking_frame(style, 0.5);
-            let max_alpha = |i: &tauri::image::Image<'_>| i.rgba().chunks(4).map(|p| p[3]).max().unwrap();
+            let max_alpha =
+                |i: &tauri::image::Image<'_>| i.rgba().chunks(4).map(|p| p[3]).max().unwrap();
             assert_eq!(max_alpha(&bright), 255);
             assert!((max_alpha(&dim) as i32 - 128).abs() <= 1);
             let p = bright.rgba().chunks(4).find(|p| p[3] == 255).unwrap();
@@ -1007,20 +1290,43 @@ mod tests {
     fn filled_icons_are_a_plate_with_the_glyph_cut_out() {
         for style in [TrayStyle::RingsFilled, TrayStyle::PulseFilled] {
             let img = settled_icon(Severity::Green, false, style);
-            assert_eq!(at(&img, 0.2, 0.2).3, 0, "{style:?}: plate corners are rounded");
+            assert_eq!(
+                at(&img, 0.2, 0.2).3,
+                0,
+                "{style:?}: plate corners are rounded"
+            );
             // The plate's own edge is solid, in the mood colour (a circle is narrower off-axis).
-            let (x, y) = if style == TrayStyle::RingsFilled { (CENTER + 8.5, CENTER + 6.0) } else { (CENTER + 10.2, CENTER + 6.0) };
+            let (x, y) = if style == TrayStyle::RingsFilled {
+                (CENTER + 8.5, CENTER + 6.0)
+            } else {
+                (CENTER + 10.2, CENTER + 6.0)
+            };
             let (r, g, b, a) = at(&img, x, y);
-            assert_eq!((r, g, b, a), (COLOR_OK.0, COLOR_OK.1, COLOR_OK.2, 255), "{style:?}");
+            assert_eq!(
+                (r, g, b, a),
+                (COLOR_OK.0, COLOR_OK.1, COLOR_OK.2, 255),
+                "{style:?}"
+            );
             // Cut out of the plate: far fewer opaque pixels than a plain plate, but not none.
             let opaque = img.rgba().chunks(4).filter(|p| p[3] == 255).count();
-            let least = if style == TrayStyle::RingsFilled { 400 } else { 800 }; // a circle is smaller
-            assert!(opaque > least && opaque < 1700, "{style:?}: {opaque} opaque px");
+            let least = if style == TrayStyle::RingsFilled {
+                400
+            } else {
+                800
+            }; // a circle is smaller
+            assert!(
+                opaque > least && opaque < 1700,
+                "{style:?}: {opaque} opaque px"
+            );
         }
         // Rings: the middle ring (r = 5) is a hole, the very centre is not.
         let rings = settled_icon(Severity::Green, false, TrayStyle::RingsFilled);
         assert!(at(&rings, CENTER + 5.0, CENTER).3 < 80, "ring is cut out");
-        assert_eq!(at(&rings, CENTER, CENTER).3, 255, "inside the innermost ring the plate stays");
+        assert_eq!(
+            at(&rings, CENTER, CENTER).3,
+            255,
+            "inside the innermost ring the plate stays"
+        );
         // Filled differs from bare, for the same picture.
         assert_ne!(
             settled_icon(Severity::Red, true, TrayStyle::PulseFilled).rgba(),
@@ -1043,8 +1349,16 @@ mod tests {
             let (r, g, b, a) = at(&img, CENTER, CENTER);
             assert_eq!(((r, g, b), a), (rgb, 255), "{dot:?}");
             assert_eq!(at(&img, 0.2, 0.2).3, 0, "{dot:?}: corner empty");
-            assert_eq!(at(&img, CENTER + 7.0, CENTER).3, 255, "{dot:?}: dot reaches r = 8");
-            assert_eq!(at(&img, CENTER + 9.5, CENTER).3, 0, "{dot:?}: and stops there");
+            assert_eq!(
+                at(&img, CENTER + 7.0, CENTER).3,
+                255,
+                "{dot:?}: dot reaches r = 8"
+            );
+            assert_eq!(
+                at(&img, CENTER + 9.5, CENTER).3,
+                0,
+                "{dot:?}: and stops there"
+            );
         }
     }
 
@@ -1052,7 +1366,9 @@ mod tests {
     /// icon as raw RGBA (`<style>-<mood>.rgba`, 44×44, moods ok/warn/alarm/offline/busy) so the art can be looked at.
     #[test]
     fn dump_icons() {
-        let Ok(dir) = std::env::var("QANARY_DUMP_ICONS") else { return };
+        let Ok(dir) = std::env::var("QANARY_DUMP_ICONS") else {
+            return;
+        };
         for style in STYLES {
             for (name, sev, cut_off) in [
                 ("ok", Severity::Green, false),
@@ -1063,7 +1379,11 @@ mod tests {
                 let img = settled_icon(sev, cut_off, style);
                 std::fs::write(format!("{dir}/{style:?}-{name}.rgba"), img.rgba()).unwrap();
             }
-            std::fs::write(format!("{dir}/{style:?}-busy.rgba"), checking_frame(style, 1.0).rgba()).unwrap();
+            std::fs::write(
+                format!("{dir}/{style:?}-busy.rgba"),
+                checking_frame(style, 1.0).rgba(),
+            )
+            .unwrap();
         }
     }
 }

@@ -109,7 +109,8 @@ pub fn run() {
                 }
             }
 
-            let clients = clients::Clients::build(config.use_system_proxy).expect("build HTTP clients");
+            let clients =
+                clients::Clients::build(config.use_system_proxy).expect("build HTTP clients");
 
             // Snapshot the flags we need before moving `config` into the managed state.
             let hide_dock = config.hide_dock;
@@ -225,9 +226,14 @@ pub fn run() {
 #[cfg(all(target_os = "macos", not(debug_assertions)))]
 fn repair_login_item(app: &tauri::AppHandle) {
     use tauri_plugin_autostart::ManagerExt;
-    let Ok(home) = app.path().home_dir() else { return };
+    let Ok(home) = app.path().home_dir() else {
+        return;
+    };
     // Where the autostart plugin writes it.
-    let plist = home.join(format!("Library/LaunchAgents/{}.plist", app.package_info().name));
+    let plist = home.join(format!(
+        "Library/LaunchAgents/{}.plist",
+        app.package_info().name
+    ));
     if !plist.exists() {
         return; // Launch at login is off
     }

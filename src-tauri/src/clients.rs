@@ -47,12 +47,22 @@ impl Clients {
         let probe = || http().redirect(Policy::none());
         // Side by side: each build reads the keychain's roots, over 100 ms on macOS.
         let (direct, proxied, wan) = std::thread::scope(|s| {
-            let direct = s.spawn(|| build(|| probe().no_proxy().dns_resolver(Arc::new(pinned.clone()))));
+            let direct =
+                s.spawn(|| build(|| probe().no_proxy().dns_resolver(Arc::new(pinned.clone()))));
             let proxied = s.spawn(|| use_proxy.then(|| build(probe)).transpose());
             let wan = build(|| if use_proxy { http() } else { http().no_proxy() });
-            (direct.join().expect("client build"), proxied.join().expect("client build"), wan)
+            (
+                direct.join().expect("client build"),
+                proxied.join().expect("client build"),
+                wan,
+            )
         });
-        Ok(Clients { direct: direct?, proxied: proxied?.map(|c| (c, Arc::new(matcher))), wan: wan?, pinned })
+        Ok(Clients {
+            direct: direct?,
+            proxied: proxied?.map(|c| (c, Arc::new(matcher))),
+            wan: wan?,
+            pinned,
+        })
     }
 
     /// True when a system proxy is on and used for the checks.
@@ -72,7 +82,11 @@ impl Clients {
         // Port 0 = "use the URL's port". A real one would override it, and send the check of
         // `host:443` to `host:8443` when a service watches both.
         addr.set_port(0);
-        self.pinned.0.lock().unwrap().insert(host.to_ascii_lowercase(), addr);
+        self.pinned
+            .0
+            .lock()
+            .unwrap()
+            .insert(host.to_ascii_lowercase(), addr);
     }
 }
 
@@ -80,13 +94,18 @@ fn http() -> reqwest::ClientBuilder {
     // No idle keep-alive: every probe HEAD / WAN GET opens a fresh connection over the *current*
     // route, so a post-VPN/network-change request can't reuse a socket still bound to the old
     // interface (ADR-0025).
-    reqwest::Client::builder().timeout(HTTP_TIMEOUT).user_agent(USER_AGENT).pool_max_idle_per_host(0)
+    reqwest::Client::builder()
+        .timeout(HTTP_TIMEOUT)
+        .user_agent(USER_AGENT)
+        .pool_max_idle_per_host(0)
 }
 
 /// reqwest refuses to build when no certificate in the system store is usable; the bundled roots
 /// alone still work then.
 fn build(make: impl Fn() -> reqwest::ClientBuilder) -> reqwest::Result<reqwest::Client> {
-    make().build().or_else(|_| make().tls_built_in_native_certs(false).build())
+    make()
+        .build()
+        .or_else(|_| make().tls_built_in_native_certs(false).build())
 }
 
 /// Resolver for the direct client: the pinned address when there is one, else the system's DNS.
@@ -115,6 +134,8 @@ pub fn rebuild(app: &AppHandle) {
     let use_system_proxy = state.config.lock().unwrap().use_system_proxy;
     match Clients::build(use_system_proxy) {
         Ok(fresh) => *live = fresh,
-        Err(err) => eprintln!("qanary: couldn't rebuild the HTTP clients, keeping the old ones: {err}"),
+        Err(err) => {
+            eprintln!("qanary: couldn't rebuild the HTTP clients, keeping the old ones: {err}")
+        }
     }
 }
