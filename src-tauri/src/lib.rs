@@ -7,6 +7,7 @@
 
 #[cfg(target_os = "macos")]
 mod app_menu;
+mod clients;
 mod commands;
 mod models;
 mod netwatch;
@@ -20,8 +21,8 @@ mod wan;
 
 use models::Snapshot;
 use state::AppState;
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
-use std::time::Duration;
 use tauri::{Emitter, Manager};
 
 /// Event name the frontend subscribes to for live snapshot pushes.
@@ -31,36 +32,36 @@ pub const EVENT_STATUS: &str = "status-update";
 /// `all_down` + the new overall Severity). The frontend merges it into its local snapshot.
 pub const EVENT_SERVICE: &str = "service-update";
 
-/// Overall HTTP timeout for HEAD probes and the WAN lookup. Separate from `Config::timeout_ms`,
-/// which only bounds the TCP connect — see that field for why.
-const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// Emit a synthetic snapshot with all services in `Checking` state and store it.
 /// Sync (no probing). Used to give instant visual feedback before a background probe resolves.
+/// Starts a new probe round: a result of a probe that began before it is dropped.
+///
+/// The config and the WAN are read under the snapshot lock, so a paint from an older config can
+/// never land over a newer one.
 ///
 /// Every snapshot emit happens while holding the snapshot lock, so events leave in the same order
 /// the snapshot changed — a later state can never be overtaken by an earlier one.
 pub fn emit_checking(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
-    let cfg = state.config.lock().unwrap().clone();
-    let wan = state.wan.lock().unwrap().clone();
-    let lists = probe::checking_lists(&cfg);
-    let snapshot = Snapshot {
-        // Computed, not hard-coded false: `checking_lists` is the only input, so there is one
-        // source of truth for "is this settled" rather than two that can drift.
-        settled: probe::is_settled(&lists),
-        lists,
-        overall: models::Severity::Green,
-        wan,
-        cut_off: false, // checking state is never cut-off — nothing has settled yet
-    };
     {
         let mut guard = state.snapshot.lock().unwrap();
+        state.round.fetch_add(1, Ordering::SeqCst);
+        let lists = probe::checking_lists(&state.config.lock().unwrap());
+        let wan = state.wan.lock().unwrap().clone();
+        let via_proxy = state.clients.lock().unwrap().via_proxy();
+        let snapshot = Snapshot {
+            // Computed, not hard-coded false: with nothing to watch there is nothing to wait for.
+            settled: probe::is_settled(&lists),
+            lists,
+            overall: models::Severity::Green,
+            wan,
+            cut_off: false, // checking state is never cut-off — nothing has settled yet
+            via_proxy,
+        };
         let _ = app.emit(EVENT_STATUS, &snapshot);
         *guard = Some(snapshot);
     }
-    // Checking = busy: show the brand-yellow dot, matching the status button's qbreathe.
-    tray::update_checking(app);
+    tray::update_icon(app);
 }
 
 /// Apply the config's presentation (order, collapse, name, icon, criticality) to the live snapshot
@@ -108,20 +109,7 @@ pub fn run() {
                 }
             }
 
-            // No idle keep-alive: every probe HEAD / WAN GET opens a fresh connection over the
-            // *current* route, so a post-VPN/network-change request can't reuse a socket still
-            // bound to the old interface (ADR-0025).
-            let http = || {
-                reqwest::Client::builder()
-                    .timeout(HTTP_TIMEOUT)
-                    .user_agent(concat!("Qanary/", env!("CARGO_PKG_VERSION")))
-                    .pool_max_idle_per_host(0)
-            };
-            let probe_client = http()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .expect("build probe HTTP client");
-            let wan_client = http().build().expect("build WAN HTTP client");
+            let clients = clients::Clients::build(config.use_system_proxy).expect("build HTTP clients");
 
             // Snapshot the flags we need before moving `config` into the managed state.
             let hide_dock = config.hide_dock;
@@ -134,14 +122,14 @@ pub fn run() {
             app.manage(AppState {
                 config: Mutex::new(config),
                 config_path,
-                probe_client,
-                wan_client,
+                clients: Mutex::new(clients),
                 snapshot: Mutex::new(None),
                 wan: Mutex::new(None),
                 probe_sem: std::sync::Arc::new(tokio::sync::Semaphore::new(probe::MAX_CONCURRENT)),
                 probe_now,
                 tasks: Mutex::new(Vec::new()),
                 generation: std::sync::atomic::AtomicU64::new(0),
+                round: std::sync::atomic::AtomicU64::new(0),
                 block_memory: probe::BlockMemory::default(),
                 was_cut_off: std::sync::atomic::AtomicBool::new(false),
                 wan_now: tokio::sync::Notify::new(),
@@ -177,15 +165,24 @@ pub fn run() {
             // Spawn the network-change watcher: fires probe_now on wifi/ethernet/VPN changes.
             netwatch::spawn_netwatch_task(app.handle());
 
+            // Release only: a dev build must not make itself the login item.
+            #[cfg(all(target_os = "macos", not(debug_assertions)))]
+            {
+                let app = app.handle().clone();
+                std::thread::spawn(move || repair_login_item(&app));
+            }
+
             Ok(())
         })
         // Close-to-tray: intercept the close button and hide instead of quit.
         // The probe loop keeps running. Quit remains available via the tray menu.
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            tauri::WindowEvent::Focused(false) => tray::note_blur(),
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
@@ -209,7 +206,42 @@ pub fn run() {
             commands::export_config,
             commands::import_config,
             commands::take_load_warning,
+            commands::restart_app,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, _event| {
+            // The Dock icon was clicked, or the running app was opened again (Spotlight, Finder).
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                tray::show_window(_app);
+            }
+        });
+}
+
+/// Point the login item at this copy when the one it names is gone (the app was moved after
+/// "Launch at login" was turned on). A path that still exists is never replaced: this copy may be
+/// running from a disk image or Downloads.
+#[cfg(all(target_os = "macos", not(debug_assertions)))]
+fn repair_login_item(app: &tauri::AppHandle) {
+    use tauri_plugin_autostart::ManagerExt;
+    let Ok(home) = app.path().home_dir() else { return };
+    // Where the autostart plugin writes it.
+    let plist = home.join(format!("Library/LaunchAgents/{}.plist", app.package_info().name));
+    if !plist.exists() {
+        return; // Launch at login is off
+    }
+    // `raw` needs macOS 12; before that this fails and the item stays as it is.
+    let read = std::process::Command::new("/usr/bin/plutil")
+        .args(["-extract", "ProgramArguments.0", "raw", "-o", "-"])
+        .arg(&plist)
+        .output();
+    let Ok(read) = read else { return };
+    let path = String::from_utf8_lossy(&read.stdout);
+    let path = std::path::Path::new(path.trim_end_matches('\n'));
+    if read.status.success() && path.is_absolute() && matches!(path.try_exists(), Ok(false)) {
+        if let Err(err) = app.autolaunch().enable() {
+            eprintln!("qanary: couldn't repair the login item: {err}");
+        }
+    }
 }

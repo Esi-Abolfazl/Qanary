@@ -12,7 +12,7 @@
 //! screen (`onMenuAction` in `src/api.ts`).
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 /// Event the frontend listens to. Payload: one of the `ACTIONS` names.
 pub const EVENT_MENU: &str = "menu-action";
@@ -58,10 +58,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             return;
         }
         let Some(action) = action_of(event.id().as_ref()) else { return };
-        if let Some(win) = app.get_webview_window("main") {
-            let _ = win.show();
-            let _ = win.set_focus();
-        }
+        crate::tray::show_window(app);
         let _ = app.emit(EVENT_MENU, action);
     });
     Ok(())

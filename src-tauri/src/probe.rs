@@ -2,11 +2,16 @@
 //! and per-list status, then compute overall severity.
 //!
 //! Strategy (light but censorship-aware):
-//!  1. **TCP connect** to `host:port` with a timeout. If it fails (DNS error, refused, timeout)
-//!     the endpoint has no route → `Down`.
+//!  1. **DNS + TCP connect** to `host:port` with a timeout. If it fails (DNS error, refused,
+//!     timeout) the endpoint has no route → `Down`.
 //!  2. If TCP succeeds, send a tiny **HTTPS HEAD** request. If the server answers *anything* the
 //!     endpoint is `Up`. If the TLS/HTTP layer errors even though TCP connected, that's the classic
-//!     fingerprint of interception → `Blocked`.
+//!     fingerprint of interception → `Blocked`. Only on port 443: another port may well not speak
+//!     HTTPS (mail, SSH, plain HTTP), so there it reads `Reachable`.
+//!
+//! When the system proxy takes the URL (port 443, no wildcard), there is no step 1: a direct
+//! connect says nothing about the proxy's route. An answer is `Up` and any failure is `Down`, never
+//! `Blocked`, because the proxy hides where it failed.
 //!
 //! HEAD pulls almost no bytes, and we cap concurrency, so a full cycle is cheap on bandwidth.
 //!
@@ -20,11 +25,14 @@
 //! per host and IP: the answer, blocked or clear, is remembered (`BlockMemory`) until the IP or the
 //! network changes or the internet drops (ADR-0051).
 
+use crate::clients::Clients;
 use crate::models::{
-    BlockCause, Config, EndpointStatus, ListStatus, Service, ServiceState, ServiceStatus, Severity, Snapshot,
-    worst_state,
+    now_ms, BlockCause, Config, EndpointStatus, FailReason, ListStatus, Service, ServiceState, ServiceStatus,
+    Severity, Snapshot, worst_state,
 };
 use std::collections::HashMap;
+use std::io::ErrorKind;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
@@ -35,16 +43,19 @@ use uuid::Uuid;
 /// Max simultaneous probes. Bounds endpoint-level concurrency even with many-endpoint services.
 pub const MAX_CONCURRENT: usize = 8;
 
-/// Pure classifier — exercised directly by unit tests.
+/// Pure classifier for an endpoint that got as far as HTTPS: TCP connected, or the system proxy
+/// took the request.
 ///
-/// * no TCP            → `Down`
-/// * TCP + HTTP answer → `Up`
-/// * TCP, no HTTP      → `Blocked`
-pub fn classify(tcp_ok: bool, http_ok: bool) -> ServiceState {
-    match (tcp_ok, http_ok) {
-        (false, _) => ServiceState::Down,
-        (true, true) => ServiceState::Up,
-        (true, false) => ServiceState::Blocked,
+/// * HTTP answer                 → `Up`
+/// * none, through the proxy     → `Down` (the proxy hides whether it was blocked)
+/// * none on port 443            → `Blocked`
+/// * none on any other port      → `Reachable` (it may not speak HTTPS at all)
+pub fn classify(proxied: bool, port: u16, http_ok: bool) -> ServiceState {
+    match (http_ok, proxied, port) {
+        (true, _, _) => ServiceState::Up,
+        (false, true, _) => ServiceState::Down,
+        (false, false, 443) => ServiceState::Blocked,
+        (false, false, _) => ServiceState::Reachable,
     }
 }
 
@@ -220,14 +231,99 @@ fn probe_host(stored: &str) -> String {
     }
 }
 
-/// Probe one endpoint. Returns its state and the TCP-connect latency (when it connected).
+/// Head start each address gets before the next one is tried beside it (as browsers do).
+const CONNECT_STAGGER: Duration = Duration::from_millis(250);
+
+/// Resolve `host` and connect to the first of its addresses that answers, all within `timeout`.
+async fn connect(host: &str, port: u16, timeout: Duration) -> Result<SocketAddr, FailReason> {
+    let mut resolved = false;
+    let attempt = async {
+        let addrs = tokio::net::lookup_host((host, port)).await.map_err(|_| FailReason::Dns)?;
+        resolved = true;
+        race_connect(alternate_families(addrs.collect())).await
+    };
+    let outcome = tokio::time::timeout(timeout, attempt).await;
+    match outcome {
+        Ok(result) => result,
+        Err(_) if resolved => Err(FailReason::Timeout),
+        Err(_) => Err(FailReason::Dns),
+    }
+}
+
+/// Reorder so IPv6 and IPv4 take turns, keeping the resolver's first choice first: when a whole
+/// family is dead, only one of its addresses stands before a working one.
+fn alternate_families(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let v6_first = addrs.first().is_some_and(|a| a.is_ipv6());
+    let (first, second): (Vec<_>, Vec<_>) = addrs.into_iter().partition(|a| a.is_ipv6() == v6_first);
+    let mut second = second.into_iter();
+    let mut out = Vec::new();
+    for addr in first {
+        out.push(addr);
+        out.extend(second.next());
+    }
+    out.extend(second);
+    out
+}
+
+/// Connect to the addresses in order, each `CONNECT_STAGGER` after the last or as soon as one
+/// fails. The first to connect wins; dropping the set cancels the rest.
+async fn race_connect(addrs: Vec<SocketAddr>) -> Result<SocketAddr, FailReason> {
+    let mut waiting = addrs.into_iter();
+    let mut racing = JoinSet::new();
+    let mut reason = None;
+    loop {
+        if let Some(addr) = waiting.next() {
+            racing.spawn(async move { TcpStream::connect(addr).await.map(|_| addr) });
+        } else if racing.is_empty() {
+            return Err(reason.unwrap_or(FailReason::Dns)); // no address at all: DNS gave nothing
+        }
+        tokio::select! {
+            Some(done) = racing.join_next() => match done {
+                Ok(Ok(addr)) => return Ok(addr),
+                Ok(Err(err)) => {
+                    // "No route" is often just the unused family; any other answer says more.
+                    if matches!(reason, None | Some(FailReason::Unreachable)) {
+                        reason = Some(connect_reason(err.kind()));
+                    }
+                }
+                Err(_) => {}
+            },
+            _ = tokio::time::sleep(CONNECT_STAGGER), if waiting.len() > 0 => {}
+        }
+    }
+}
+
+fn connect_reason(kind: ErrorKind) -> FailReason {
+    match kind {
+        ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset => FailReason::Refused,
+        ErrorKind::TimedOut => FailReason::Timeout,
+        _ => FailReason::Unreachable,
+    }
+}
+
+/// What one probe of one endpoint found.
+#[derive(Clone, Copy)]
+struct Reading {
+    state: ServiceState,
+    latency_ms: Option<u64>,
+    cause: Option<BlockCause>,
+    reason: Option<FailReason>,
+}
+
+impl Reading {
+    fn new(state: ServiceState, latency_ms: Option<u64>) -> Self {
+        Reading { state, latency_ms, cause: None, reason: None }
+    }
+}
+
+/// Probe one endpoint.
 async fn probe_endpoint(
-    client: &reqwest::Client,
+    clients: &Clients,
     host: &str,
     port: u16,
     timeout_ms: u64,
     block: Option<&BlockCheck>,
-) -> (ServiceState, Option<u64>, Option<BlockCause>) {
+) -> Reading {
     // Taken before any network I/O: an answer that outlives a network change is not remembered.
     let epoch = block.map(|b| b.memory.epoch());
     // For wildcard endpoints (`*.host.com`), synthesise a random concrete subdomain.
@@ -236,39 +332,38 @@ async fn probe_endpoint(
     // the caller via EndpointStatus.host) — this swap is invisible to the UI.
     let is_wildcard = host.starts_with("*.");
     let target = probe_host(host);
-
-    let timeout = Duration::from_millis(timeout_ms);
-
-    // 1. TCP connect (also does DNS). Start the latency clock here so it covers
-    //    the full reachability cost (DNS + TCP + TLS + HTTP), not just the SYN/ACK.
-    let started = Instant::now();
-    let tcp_ok = matches!(
-        tokio::time::timeout(timeout, TcpStream::connect((target.as_str(), port))).await,
-        Ok(Ok(_))
-    );
-    // TCP-connect-only time, used as the fallback latency for Blocked endpoints
-    // (where the HTTPS layer never answers, so a full-path number is meaningless).
-    let tcp_ms = started.elapsed().as_millis() as u64;
-
-    if !tcp_ok {
-        return (ServiceState::Down, None, None);
-    }
-
-    // Wildcard endpoints stop at TCP: the synthesised subdomain almost never matches the
-    // zone's TLS cert, so an HTTPS probe would falsely read as Blocked. TCP reaching the
-    // zone is the honest signal here → Reachable (blue). No latency (HTTPS path not run).
-    if is_wildcard {
-        return (ServiceState::Reachable, None, None);
-    }
-
-    // 2. TCP worked — does the HTTPS layer answer? Any response (even 4xx/5xx) counts as Up.
     let url = if port == 443 {
         format!("https://{target}/")
     } else {
         format!("https://{target}:{port}/")
     };
+    let proxied = if port == 443 && !is_wildcard { clients.proxied(&url) } else { None };
+
+    // 1. DNS + TCP connect. Start the latency clock here so it covers the full reachability
+    //    cost (DNS + TCP + TLS + HTTP), not just the SYN/ACK.
+    let started = Instant::now();
+    if proxied.is_none() {
+        match connect(&target, port, Duration::from_millis(timeout_ms)).await {
+            Ok(addr) => clients.pin(&target, addr),
+            Err(reason) => {
+                return Reading { reason: Some(reason), ..Reading::new(ServiceState::Down, None) }
+            }
+        }
+    }
+    // TCP-connect-only time, used as the fallback latency for Blocked endpoints
+    // (where the HTTPS layer never answers, so a full-path number is meaningless).
+    let tcp_ms = started.elapsed().as_millis() as u64;
+
+    // Wildcard endpoints stop at TCP: the synthesised subdomain almost never matches the
+    // zone's TLS cert, so an HTTPS probe would falsely read as Blocked. TCP reaching the
+    // zone is the honest signal here → Reachable (blue). No latency (HTTPS path not run).
+    if is_wildcard {
+        return Reading::new(ServiceState::Reachable, None);
+    }
+
+    // 2. Does the HTTPS layer answer? Any response (even 4xx/5xx) counts as Up.
+    let client = proxied.unwrap_or(&clients.direct);
     let head = client.head(&url).send().await;
-    let http_ok = head.is_ok();
     // Taken here, not after the block check: a block-page GET must not inflate the HEAD's latency.
     let head_ms = started.elapsed().as_millis() as u64;
     // Opt-in: a 403 from a known CDN may be its block page (the server answered, but refused us).
@@ -305,20 +400,25 @@ async fn probe_endpoint(
             }
         }
     };
-
-    // Up → full-path latency through the completed HEAD (TLS handshake included).
-    // Blocked → fall back to TCP-only time (the HEAD failed, so its elapsed is noise).
-    let latency_ms = Some(if http_ok {
-        head_ms
-    } else {
-        tcp_ms
-    });
-
-    if let Some(cause) = walled {
+    if walled.is_some() {
         // The server answered, so the latency is a real one.
-        return (ServiceState::Blocked, latency_ms, Some(cause));
+        return Reading { cause: walled, ..Reading::new(ServiceState::Blocked, Some(head_ms)) };
     }
-    (classify(tcp_ok, http_ok), latency_ms, None)
+
+    let state = classify(proxied.is_some(), port, head.is_ok());
+    match (state, head) {
+        // Full-path latency through the completed HEAD (TLS handshake included).
+        (_, Ok(_)) => Reading::new(state, Some(head_ms)),
+        (ServiceState::Down, Err(_)) => {
+            Reading { reason: Some(FailReason::Proxy), ..Reading::new(state, None) }
+        }
+        // The HEAD failed, so its elapsed is noise: fall back to the TCP-only time.
+        (ServiceState::Blocked, Err(err)) => {
+            let reason = if err.is_timeout() { FailReason::Timeout } else { FailReason::Tls };
+            Reading { reason: Some(reason), ..Reading::new(state, Some(tcp_ms)) }
+        }
+        (_, Err(_)) => Reading::new(state, None),
+    }
 }
 
 /// True when the user can't reach **anything** — endpoint-granular across every List/Service:
@@ -385,9 +485,12 @@ pub fn checking_lists(config: &Config) -> Vec<ListStatus> {
                         .map(|ep| EndpointStatus {
                             id: ep.id.clone(),
                             host: ep.host.clone(),
+                            port: ep.port,
                             state: ServiceState::Checking,
                             latency_ms: None,
                             cause: None,
+                            reason: None,
+                            checked_at: None,
                         })
                         .collect();
                     ServiceStatus {
@@ -434,7 +537,7 @@ pub fn sync_layout(snap: &mut Snapshot, cfg: &Config) {
 /// services — this always probes whatever it's handed.
 pub async fn probe_service(
     svc: &Service,
-    client: &reqwest::Client,
+    clients: &Clients,
     sem: &Arc<Semaphore>,
     timeout_ms: u64,
     check_block: bool,
@@ -442,7 +545,7 @@ pub async fn probe_service(
 ) -> ServiceStatus {
     let block = check_block.then(|| BlockCheck { memory: memory.clone() });
     let ep_statuses =
-        probe_service_endpoints(svc.id.as_str(), &svc.endpoints, client, sem, timeout_ms, block).await;
+        probe_service_endpoints(svc.id.as_str(), &svc.endpoints, clients, sem, timeout_ms, block).await;
     let svc_state = worst_state(&ep_statuses.iter().map(|e| e.state).collect::<Vec<_>>());
     ServiceStatus {
         id: svc.id.clone(),
@@ -456,30 +559,29 @@ pub async fn probe_service(
 async fn probe_service_endpoints(
     _svc_id: &str,
     endpoints: &[crate::models::Endpoint],
-    client: &reqwest::Client,
+    clients: &Clients,
     semaphore: &Arc<Semaphore>,
     timeout_ms: u64,
     block: Option<BlockCheck>,
 ) -> Vec<EndpointStatus> {
-    let mut set: JoinSet<(usize, ServiceState, Option<u64>, Option<BlockCause>)> = JoinSet::new();
+    let mut set: JoinSet<(usize, Reading)> = JoinSet::new();
 
     for (idx, ep) in endpoints.iter().enumerate() {
         let permit = Arc::clone(semaphore);
-        let client = client.clone();
+        let clients = clients.clone();
         let host = ep.host.clone();
         let port = ep.port;
         let block = block.clone();
         set.spawn(async move {
             let _guard = permit.acquire().await.expect("semaphore open");
-            let (state, latency, cause) = probe_endpoint(&client, &host, port, timeout_ms, block.as_ref()).await;
-            (idx, state, latency, cause)
+            (idx, probe_endpoint(&clients, &host, port, timeout_ms, block.as_ref()).await)
         });
     }
 
-    let mut collected: Vec<Option<(ServiceState, Option<u64>, Option<BlockCause>)>> = vec![None; endpoints.len()];
+    let mut collected: Vec<Option<Reading>> = vec![None; endpoints.len()];
     while let Some(joined) = set.join_next().await {
-        if let Ok((idx, state, latency, cause)) = joined {
-            collected[idx] = Some((state, latency, cause));
+        if let Ok((idx, reading)) = joined {
+            collected[idx] = Some(reading);
         }
     }
 
@@ -487,13 +589,18 @@ async fn probe_service_endpoints(
         .iter()
         .enumerate()
         .map(|(idx, ep)| {
-            let (state, latency_ms, cause) = collected[idx].unwrap_or((ServiceState::Checking, None, None));
+            let read = collected[idx];
+            let Reading { state, latency_ms, cause, reason } =
+                read.unwrap_or(Reading::new(ServiceState::Checking, None));
             EndpointStatus {
                 id: ep.id.clone(),
                 host: ep.host.clone(),
+                port: ep.port,
                 state,
                 latency_ms,
                 cause,
+                reason,
+                checked_at: read.map(|_| now_ms()),
             }
         })
         .collect()
@@ -508,9 +615,12 @@ mod tests {
         EndpointStatus {
             id: "e".into(),
             host: "h".into(),
+            port: 443,
             state,
             latency_ms: None,
             cause: None,
+            reason: None,
+            checked_at: None,
         }
     }
 
@@ -545,10 +655,12 @@ mod tests {
 
     #[test]
     fn classify_matrix() {
-        assert_eq!(classify(false, false), ServiceState::Down);
-        assert_eq!(classify(false, true), ServiceState::Down);
-        assert_eq!(classify(true, true), ServiceState::Up);
-        assert_eq!(classify(true, false), ServiceState::Blocked);
+        assert_eq!(classify(false, 443, true), ServiceState::Up);
+        assert_eq!(classify(false, 443, false), ServiceState::Blocked);
+        assert_eq!(classify(false, 465, true), ServiceState::Up);
+        assert_eq!(classify(false, 465, false), ServiceState::Reachable, "mail doesn't speak HTTPS");
+        assert_eq!(classify(true, 443, true), ServiceState::Up);
+        assert_eq!(classify(true, 443, false), ServiceState::Down, "a proxy hides a block");
     }
 
     /// A CDN's block page is a 403 from that CDN that says so; a challenge, a plain 403, a 5xx error
@@ -686,9 +798,9 @@ mod tests {
         // A wildcard whose synthesised label can't resolve/connect must read Down,
         // never Reachable — Reachable requires an actual TCP connection.
         let svc = Service::with_endpoints("W", vec![Endpoint::new("*.127.0.0.1", 1)]);
-        let client = reqwest::Client::new();
+        let clients = Clients::build(false).unwrap();
         let sem = Arc::new(Semaphore::new(MAX_CONCURRENT));
-        let status = probe_service(&svc, &client, &sem, 500, false, &BlockMemory::default()).await;
+        let status = probe_service(&svc, &clients, &sem, 500, false, &BlockMemory::default()).await;
         assert_eq!(status.state, ServiceState::Down);
     }
 
@@ -722,6 +834,7 @@ mod tests {
             wan: None,
             cut_off: false,
             settled: false,
+            via_proxy: false,
         };
         let marked = snap.lists[0].services[0].id.clone();
         snap.lists[0].services[0].state = ServiceState::Up;
@@ -773,6 +886,10 @@ mod tests {
             tray_shape: Default::default(),
             auto_update: true,
             check_blocks: false,
+            country_notify: true,
+            country_sound: false,
+            use_system_proxy: true,
+            site_icons: true,
             last_changelog_version: None,
         };
         let lists = checking_lists(&config);
@@ -788,13 +905,14 @@ mod tests {
     async fn probe_service_rolls_up_endpoints() {
         // 127.0.0.1:1 → connection refused → Down (no network needed, deterministic + fast).
         let svc = Service::with_endpoints("X", vec![Endpoint::new("127.0.0.1", 1)]);
-        let client = reqwest::Client::new();
+        let clients = Clients::build(false).unwrap();
         let sem = Arc::new(Semaphore::new(MAX_CONCURRENT));
-        let status = probe_service(&svc, &client, &sem, 500, false, &BlockMemory::default()).await;
+        let status = probe_service(&svc, &clients, &sem, 500, false, &BlockMemory::default()).await;
 
         assert_eq!(status.id, svc.id);
         assert_eq!(status.endpoints.len(), 1, "one endpoint in, one status out");
         assert_eq!(status.state, ServiceState::Down, "refused TCP → worst-wins Down");
+        assert_eq!(status.endpoints[0].reason, Some(FailReason::Refused));
         assert!(status.fully_failing());
     }
 

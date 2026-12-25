@@ -30,12 +30,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Async runtime for the background probe loop + TCP connects with timeouts.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
-# HTTPS HEAD probes. rustls (no OpenSSL) keeps the build portable across OSes.
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+# HTTPS HEAD probes. rustls (no OpenSSL) keeps the build portable across OSes. Trusts the bundled
+# roots plus the system's (a company or antivirus root in the keychain), and can use the system proxy.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "json", "system-proxy"] }
+# Only its proxy matcher: tells whether reqwest will send a URL through the system proxy.
+hyper-util = { version = "0.1", features = ["client-proxy", "client-proxy-system"] }
 # Stable unique ids for services and lists.
 uuid = { version = "1", features = ["v4", "serde"] }
 # Network-change watcher: interface/route events → immediate probe trigger (ADR-0018).
-# if-watch: event-driven on Linux/Windows; ~10s poll backstop on macOS.
+# if-watch: event-driven on every OS; on macOS only a backstop for the watcher below.
 if-watch = { version = "3", features = ["tokio"] }
 # StreamExt::next() + pin_mut! for the if-watch Stream.
 # futures-util 0.3.32 already in Cargo.lock (transitive dep) — no network needed.

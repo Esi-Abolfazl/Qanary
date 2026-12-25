@@ -13,7 +13,7 @@ use uuid::Uuid;
 /// Current config schema version. Bump this (and add a migration step in `store::migrate`)
 /// whenever the config shape changes in a way serde cannot handle automatically.
 /// Additive fields with `#[serde(default)]` do NOT need a bump — serde fills the default.
-pub const CURRENT_SCHEMA: u32 = 1;
+pub const CURRENT_SCHEMA: u32 = 2;
 
 // ---------------------------------------------------------------------------
 // Persisted config
@@ -146,8 +146,8 @@ pub struct Config {
     /// Probe cadence for **non-critical** lists, in seconds. Default 60.
     #[serde(default = "default_noncritical_interval")]
     pub noncritical_interval_secs: u64,
-    /// TCP-connect timeout per endpoint, in ms. Does **not** bound the HTTPS HEAD that follows,
-    /// which has its own `HTTP_TIMEOUT` (5s, `lib.rs`): folding both into this budget would leave
+    /// Timeout for the DNS lookup + TCP connect per endpoint, in ms. Does **not** bound the HTTPS
+    /// HEAD that follows, which has its own `HTTP_TIMEOUT` (5s, `clients.rs`): folding both into this budget would leave
     /// the HEAD ~3s and read slow TLS on filtered links as Blocked (audit B01, kept deliberately).
     #[serde(default = "default_timeout")]
     pub timeout_ms: u64,
@@ -207,6 +207,19 @@ pub struct Config {
     /// (a VPN's, often) reads `Blocked`, not `Up`. Additive: older configs load as off.
     #[serde(default)]
     pub check_blocks: bool,
+    /// Native notification when the exit country changes (a VPN dropped, often). Default on.
+    #[serde(default = "default_true")]
+    pub country_notify: bool,
+    /// Sound when the exit country changes. Default off.
+    #[serde(default = "default_false")]
+    pub country_sound: bool,
+    /// Send the HTTPS checks on port 443 and the WAN lookup through the system proxy when one is
+    /// on, as a browser does. Default on.
+    #[serde(default = "default_true")]
+    pub use_system_proxy: bool,
+    /// Load each service's icon from Google's favicon service, which then sees the host. Default on.
+    #[serde(default = "default_true")]
+    pub site_icons: bool,
     /// Last app version we showed the "What's new" changelog for. On startup, if the
     /// running version differs, we show that version's CHANGELOG section once and update
     /// this. None = fresh install (we record the version but don't show notes).
@@ -236,12 +249,14 @@ pub fn clamp_volume(v: u8) -> u8 {
     v.min(100)
 }
 
-fn default_ip_providers() -> Vec<String> {
-    // Stored without scheme; fetch_wan prepends https:// at call time.
+pub fn default_ip_providers() -> Vec<String> {
+    // Stored without scheme; fetch_wan prepends https:// at call time. The .ir ones come last: a VPN
+    // that sends .ir hosts direct would otherwise show the Iranian IP. They stay as the fallback
+    // for when the foreign ones are filtered.
     vec![
-        "ip.shecan.ir".into(),
         "ifconfig.me/ip".into(),
         "api.ipify.org".into(),
+        "ip.shecan.ir".into(),
         "ipify.ir".into(),
     ]
 }
@@ -314,6 +329,10 @@ impl Default for Config {
             tray_shape: TrayShape::default(),
             auto_update: true,
             check_blocks: false,
+            country_notify: true,
+            country_sound: false,
+            use_system_proxy: true,
+            site_icons: true,
             last_changelog_version: None,
         }
     }
@@ -330,14 +349,15 @@ impl Default for Config {
 pub enum ServiceState {
     /// Up: TCP connected and the server answered an HTTPS request.
     Up,
-    /// Reachable (TCP only): TCP connected, but the HTTPS layer was *not* checked.
+    /// Reachable (TCP only): TCP connected, and HTTPS is no evidence either way.
     /// Used for wildcard endpoints, where a synthesised random subdomain almost always
     /// fails TLS (no matching cert) even though the zone is reachable — so probing TLS
-    /// would falsely read as Blocked. We confirm TCP and stop. No latency is recorded.
+    /// would falsely read as Blocked. We confirm TCP and stop. Also used for a port other than
+    /// 443 that doesn't answer HTTPS (mail, SSH, plain HTTP). No latency is recorded.
     Reachable,
-    /// TCP connected but the TLS/HTTP layer failed — likely interception.
+    /// TCP connected on port 443 but the TLS/HTTP layer failed — likely interception.
     Blocked,
-    /// No route: DNS/TCP failed or timed out.
+    /// No route: DNS/TCP failed or timed out, or the system proxy got no answer.
     Down,
     /// Probe in flight / not yet measured.
     Checking,
@@ -446,12 +466,43 @@ pub enum Severity {
 pub struct EndpointStatus {
     pub id: String,
     pub host: String,
+    pub port: u16,
     pub state: ServiceState,
     pub latency_ms: Option<u64>,
     /// Why an endpoint reads `Blocked` when the server did answer: a CDN's block page.
     /// Absent otherwise (older UI builds ignore it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cause: Option<BlockCause>,
+    /// Which step failed, for an endpoint that reads `Down` or `Blocked` (`None` with a `cause`).
+    pub reason: Option<FailReason>,
+    /// When this state was measured, in ms since the epoch. `None` while `Checking`.
+    pub checked_at: Option<u64>,
+}
+
+/// The step of a probe that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FailReason {
+    /// The name didn't resolve, or not in time.
+    Dns,
+    /// The host refused the TCP connection.
+    Refused,
+    /// No answer in time.
+    Timeout,
+    /// No route to the host.
+    Unreachable,
+    /// TCP connected, then the TLS/HTTP step broke.
+    Tls,
+    /// No answer through the system proxy. What failed behind the proxy can't be seen.
+    Proxy,
+}
+
+/// Now, in ms since the epoch.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// A server that answered but refused us on purpose (usually the user's VPN/proxy IP).
@@ -475,6 +526,7 @@ pub struct ServiceStatus {
 
 impl ServiceStatus {
     /// True when the service's endpoints are `disconnected`.
+    #[cfg(test)]
     pub fn fully_failing(&self) -> bool {
         disconnected(self.endpoints.iter().map(|e| e.state))
     }
@@ -504,6 +556,8 @@ pub struct WanInfo {
     pub country_code: String,
     pub country_name: String,
     pub flag_emoji: String,
+    /// When this IP was looked up, in ms since the epoch.
+    pub checked_at: u64,
 }
 
 /// Full picture pushed to the UI each cycle (and on demand).
@@ -519,6 +573,8 @@ pub struct Snapshot {
     /// Transitions only between settled Snapshots; an unsettled one carries placeholder rollups
     /// rather than measurements (ADR-0029).
     pub settled: bool,
+    /// True when a system proxy is on and used for the checks (`Config::use_system_proxy`).
+    pub via_proxy: bool,
 }
 
 /// A per-Service push (a **Status delta**): the instant a Service probe task's probe lands it

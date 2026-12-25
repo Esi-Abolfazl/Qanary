@@ -49,9 +49,11 @@ pub fn refresh_now(app: AppHandle) {
     probe_all(&app);
 }
 
-/// The same round for the network watcher. The network changed (a VPN on or off, a new Wi-Fi), so
-/// the IP may differ: forget what was read about block pages, and the round reads them again.
+/// The same round for the network watcher. The network changed (a VPN on or off, a new Wi-Fi, the
+/// system proxy), so the clients are rebuilt for it. The IP may differ too: forget what was read
+/// about block pages, and the round reads them again.
 pub fn refresh_in_background(app: &AppHandle) {
+    crate::clients::rebuild(app);
     app.state::<AppState>().block_memory.clear();
     probe_all(app);
 }
@@ -224,6 +226,10 @@ pub struct SettingsPatch {
     pub tray_shape: Option<crate::models::TrayShape>,
     pub auto_update: Option<bool>,
     pub check_blocks: Option<bool>,
+    pub country_notify: Option<bool>,
+    pub country_sound: Option<bool>,
+    pub use_system_proxy: Option<bool>,
+    pub site_icons: Option<bool>,
 }
 
 #[tauri::command]
@@ -260,9 +266,9 @@ fn apply_settings(cfg: &mut Config, p: SettingsPatch) {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
-        if !providers.is_empty() {
-            cfg.ip_providers = providers;
-        }
+        // All fields cleared = back to the defaults, which their placeholders show.
+        cfg.ip_providers =
+            if providers.is_empty() { crate::models::default_ip_providers() } else { providers };
     }
     let flags = [
         (p.down_notify, &mut cfg.down_notify),
@@ -275,6 +281,10 @@ fn apply_settings(cfg: &mut Config, p: SettingsPatch) {
         (p.tray_filled, &mut cfg.tray_filled),
         (p.auto_update, &mut cfg.auto_update),
         (p.check_blocks, &mut cfg.check_blocks),
+        (p.country_notify, &mut cfg.country_notify),
+        (p.country_sound, &mut cfg.country_sound),
+        (p.use_system_proxy, &mut cfg.use_system_proxy),
+        (p.site_icons, &mut cfg.site_icons),
     ];
     for (new, field) in flags {
         if let Some(v) = new {
@@ -359,10 +369,10 @@ fn entries_since(all: Vec<ChangelogPayload>, last: &str) -> Vec<ChangelogPayload
 }
 
 /// Called once on startup. Returns the CHANGELOG entries released since the user last saw
-/// notes (i.e. everything above `last_changelog_version` in the file, newest-first). Returns
-/// an empty list when:
+/// notes (i.e. everything above `last_changelog_version` in the file, newest-first; every entry
+/// when the file has no section for that version). Returns an empty list when:
 ///   - already shown for this version (short-circuit, no re-save), or
-///   - fresh install / `last_changelog_version` not found in CHANGELOG (quiet first launch).
+///   - fresh install: no `last_changelog_version` yet (quiet first launch).
 ///
 /// Records the running version as last-seen so the modal shows only once per version.
 #[tauri::command]
@@ -382,7 +392,7 @@ pub fn take_new_changelog(app: AppHandle) -> Vec<ChangelogPayload> {
 
     let all = changelog_entries(CHANGELOG);
 
-    // Fresh install or last-seen version absent from file → quiet (no auto-modal).
+    // Fresh install → quiet (no auto-modal).
     // The user can always open the full changelog from Settings.
     let last = match last_seen {
         None => return Vec::new(),
@@ -556,6 +566,44 @@ pub fn apply_dock_policy(app: &AppHandle, hide: bool) {
     let _ = (app, hide);
 }
 
+/// Restart into an installed update. Never returns on success; on failure this copy stays running.
+///
+/// On macOS the new copy is started by `open`, not as our child: when launchd started this process
+/// (Launch at login), it kills everything left in our process group once we exit. No arguments, so
+/// a `--hidden` start doesn't come back with no window.
+#[tauri::command]
+pub async fn restart_app(app: AppHandle) -> Result<(), String> {
+    // A second click must not open a second copy. Held for good on success.
+    static RESTARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _restarting = RESTARTING.lock().await;
+
+    match app_bundle() {
+        Some(bundle) => {
+            let opened = tauri::async_runtime::spawn_blocking(move || {
+                std::process::Command::new("/usr/bin/open").arg("-n").arg(bundle).output()
+            })
+            .await
+            .map_err(|e| format!("Couldn't restart Qanary: {e}"))?
+            .map_err(|e| format!("Couldn't restart Qanary: {e}"))?;
+            if !opened.status.success() {
+                let why = String::from_utf8_lossy(&opened.stderr);
+                return Err(format!("Couldn't restart Qanary: {}", why.trim()));
+            }
+            app.exit(0);
+        }
+        None => app.request_restart(),
+    }
+    std::future::pending().await // the exit is under way
+}
+
+/// The `.app` this process runs from. `None` for a dev build and on other systems.
+fn app_bundle() -> Option<std::path::PathBuf> {
+    // Qanary.app/Contents/MacOS/qanary
+    let exe = std::env::current_exe().ok()?;
+    let bundle = exe.ancestors().nth(3)?;
+    (cfg!(target_os = "macos") && bundle.extension()? == "app").then(|| bundle.to_path_buf())
+}
+
 /// Reorder the top-level lists by id without triggering a network re-probe.
 /// Reordering is pure UI state — mirrors `set_list_collapsed` (save-only, no `mutate`).
 /// Unknown ids sink to the end of the Vec; nothing is ever silently dropped.
@@ -632,6 +680,8 @@ pub fn import_config(app: AppHandle, path: String) -> Result<Config, String> {
     crate::store::validate(&imported).map_err(|e| format!("Invalid config file: {e}"))?;
 
     let cfg = mutate(&app, |cfg| {
+        // This copy's own record, not the backup's: an older one would show old notes as new.
+        imported.last_changelog_version = cfg.last_changelog_version.take();
         *cfg = imported;
         Ok(())
     })?;
@@ -821,17 +871,24 @@ mod commit_tests {
 }
 
 /// `commit`, then show affected services as Checking instantly and respawn the Service probe tasks
-/// against the new config (the Service set may have changed); refetch WAN if providers changed.
+/// against the new config (the Service set may have changed); refetch WAN if the providers or the
+/// proxy setting changed.
 fn mutate<F>(app: &AppHandle, f: F) -> Result<Config, String>
 where
     F: FnOnce(&mut Config) -> Result<(), String>,
 {
     let state = app.state::<AppState>();
-    let providers_before = state.config.lock().unwrap().ip_providers.clone();
+    let route = |cfg: &Config| (cfg.ip_providers.clone(), cfg.use_system_proxy);
+    let before = route(&state.config.lock().unwrap());
     let updated = commit(app, f)?;
+    // One place for every path that can change these (settings, import, reset).
+    let after = route(&updated);
+    if after.1 != before.1 {
+        crate::clients::rebuild(app);
+        state.block_memory.clear(); // the checks now leave from another IP
+    }
     crate::scheduler::respawn_tasks(app); // paints Checking, then re-probes
-    // One place for every path that can change providers (settings, import, reset).
-    if updated.ip_providers != providers_before {
+    if after != before {
         state.wan_now.notify_one();
     }
     Ok(updated)
