@@ -59,13 +59,13 @@
   - [ ] Restart after an update when Launch at login started Qanary: one copy and one menu-bar icon remain (ADR-0001).
   - [ ] First launch of a downloaded DMG with the ad-hoc signature (ADR-0001).
   - [ ] IPC, site icons and sounds under the new CSP in WKWebView.
-  - [ ] An outage alert with the window hidden for a long time (`backgroundThrottling`, ADR-0007), and a real sleep and wake.
+  - [ ] A real sleep and wake. (An alert after 15 minutes with the window hidden was run on macOS 27.)
   - [ ] A click on the Dock icon and on the menu-bar icon, with the window closed, behind others, on another Space, minimized, and with Hide Dock icon on.
   - [ ] A real VPN, DNS and system proxy change (ADR-0018, ADR-0052).
   - [ ] The login item repair after the app is moved (ADR-0009).
   - [ ] Dialog focus and keyboard reordering in WKWebView.
   - [ ] The macOS notification question at first launch, and `banner_permission` after Allow, after Don't Allow
-    and with the banner style off (ADR-0007). Only "not asked" and "no app bundle" were run.
+    and with the banner style off (ADR-0007). Banners through `UNUserNotificationCenter` were run, allowed only.
   - [ ] The button that opens Qanary's page in System Settings (ADR-0007).
 - [ ] Favicons: sites hosted inside Iran often have no Google s2 icon, so they show the first letter. Consider a bundled fallback or a per-service icon (ADR-0032).
 - [ ] Bundle id `com.qanary.app` stays. Renaming it orphans every user's config dir unless it ships with a migration and an ADR.
