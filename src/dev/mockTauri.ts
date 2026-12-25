@@ -2,7 +2,8 @@
 // open http://localhost:1420/?mock (Work and "Empty" down), /?mock=ok (only the healthy lists: all
 // clear), /?mock=down (Iran, a normal list, down too), /?mock=critical (Global, a Critical list, down
 // too) or /?mock=offline (cut off: all down).
-// Add &proxy to any of them for the "through the system proxy" line.
+// Add &proxy to any of them for the "through the system proxy" line, &banners=blocked for a macOS that
+// hides the notifications.
 // main.tsx loads it only under `import.meta.env.DEV`, so it never reaches a release bundle.
 // The e2e suite uses this same shim: it sets `window.__MOCK__` with its own data, then opens /?mock.
 // Every invoke is recorded in `window.__INVOKED_CMDS__`; `window.__LISTENERS__` maps an event name
@@ -25,7 +26,7 @@ const ep = (
   checked_at: Date.now() - 20_000,
 });
 const svc = (label: string, endpoints: EndpointStatus[]): ServiceStatus => {
-  const rank: ServiceState[] = ["down", "blocked", "checking", "reachable", "up"];
+  const rank: ServiceState[] = ["down", "blocked", "checking", "up", "reachable"];
   const state = rank.find((r) => endpoints.some((e) => e.state === r)) ?? "up";
   return { id: label.toLowerCase(), label, state, endpoints };
 };
@@ -81,7 +82,7 @@ function scenario(kind: string, via_proxy: boolean): Snapshot {
     lists,
     // A Critical list fully down is red; any other list fully down is yellow (warn).
     overall: lists.some((l) => l.all_down && l.critical) ? "red" : lists.some((l) => l.all_down) ? "yellow" : "green",
-    wan: { ip: "185.203.116.15", country_code: "BG", country_name: "Bulgaria", flag_emoji: "🇧🇬", checked_at: Date.now() - 180_000 },
+    wan: { ip: "185.203.116.15", country_code: "BG", country_name: "Bulgaria", flag_emoji: "🇧🇬", checked_at: Date.now() - 180_000, provider: "ifconfig.me/ip" },
     cut_off: offline,
     settled: true,
     via_proxy,
@@ -182,6 +183,8 @@ w.__TAURI_INTERNALS__ = {
       case "take_new_changelog":
       case "get_changelog":
         return [];
+      case "banner_permission":
+        return query.get("banners") ?? "allowed";
       case "plugin:autostart|is_enabled":
         return false;
       default:

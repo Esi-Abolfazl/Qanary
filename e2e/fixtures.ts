@@ -50,7 +50,7 @@ export const SNAPSHOT: Snapshot = {
     country_code: "US",
     country_name: "United States",
     flag_emoji: "🇺🇸",
-    checked_at: 0,
+    checked_at: 0, provider: "ifconfig.me/ip"
   },
   cut_off: false,
   settled: true,

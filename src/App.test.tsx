@@ -63,7 +63,7 @@ const SNAPSHOT: Snapshot = {
     },
   ],
   overall: "green",
-  wan: { ip: "1.2.3.4", country_code: "US", country_name: "United States", flag_emoji: "🇺🇸", checked_at: 0 },
+  wan: { ip: "1.2.3.4", country_code: "US", country_name: "United States", flag_emoji: "🇺🇸", checked_at: 0, provider: "ifconfig.me/ip" },
   cut_off: false,
   settled: true,
   via_proxy: false,

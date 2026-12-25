@@ -100,6 +100,16 @@ export type SettingsPatch = Partial<
 export const updateSettings = (patch: SettingsPatch) =>
   invoke<Config>("update_settings", { patch });
 
+/**
+ * Whether macOS shows Qanary's banners. The notification plugin can't tell: it always answers
+ * "granted" on desktop. "unknown" = another system, or not started from an app bundle.
+ */
+export type BannerPermission = "allowed" | "blocked" | "not_asked" | "unknown";
+export const bannerPermission = () => invoke<BannerPermission>("banner_permission");
+
+/** Open Qanary's page in the macOS notification settings. */
+export const openNotificationSettings = () => invoke<void>("open_notification_settings");
+
 /** Quit and start again (after an update). Never resolves on success; rejects with a message. */
 export const restartApp = () => invoke<void>("restart_app");
 

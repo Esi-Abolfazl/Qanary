@@ -51,6 +51,8 @@ export interface WanInfo {
   flag_emoji: string;
   /** ms since epoch. */
   checked_at: number;
+  /** The IP provider that answered, as configured. Two providers can see two different exits. */
+  provider: string;
 }
 
 export interface Snapshot {
