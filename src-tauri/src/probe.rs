@@ -475,15 +475,23 @@ async fn probe_endpoint(
 /// to `Blocked` (see `ServiceState::rank`) — this predicate looks past the dot to the raw
 /// Endpoint states so a partial outage never misreports as total cut-off. Empty → false.
 pub fn is_cut_off(lists: &[ListStatus]) -> bool {
+    nothing_answers(lists.iter().flat_map(|l| l.services.iter()))
+}
+
+/// The endpoint proves that the internet is there. A CDN's block page does too: it is a full HTTPS
+/// answer, though the site itself refuses us. It still fails its list (ADR-0051).
+pub fn answers(e: &EndpointStatus) -> bool {
+    e.state == ServiceState::Up || e.cause.is_some()
+}
+
+/// The cut-off rule for any set of services.
+pub fn nothing_answers<'a>(services: impl IntoIterator<Item = &'a ServiceStatus>) -> bool {
     crate::models::disconnected(
-        lists
-            .iter()
-            .flat_map(|l| l.services.iter())
+        services
+            .into_iter()
             .flat_map(|s| s.endpoints.iter())
-            // A CDN's block page is a full HTTPS answer from the internet: proof of a connection,
-            // though the site itself refuses us. It still fails its list (ADR-0051).
             .map(|e| {
-                if e.cause.is_some() {
+                if answers(e) {
                     ServiceState::Up
                 } else {
                     e.state

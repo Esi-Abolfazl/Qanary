@@ -107,6 +107,10 @@ export const updateSettings = (patch: SettingsPatch) =>
 export type BannerPermission = "allowed" | "blocked" | "not_asked" | "unknown";
 export const bannerPermission = () => invoke<BannerPermission>("banner_permission");
 
+/** Show a banner. Rejects when the system refuses it. */
+export const showBanner = (banner: { title: string; body: string }) =>
+  invoke<void>("show_banner", banner);
+
 /** Open Qanary's page in the macOS notification settings. */
 export const openNotificationSettings = () => invoke<void>("open_notification_settings");
 

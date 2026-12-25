@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** An open ⋯ / ⋮ menu with three items, plus its gap to the button (`.list-dropdown` in App.css). */
 const MENU_HEIGHT = 134;
@@ -28,6 +28,16 @@ export function useMenu() {
       document.removeEventListener("mousedown", onMouseDown);
       document.removeEventListener("keydown", onKeyDown);
     };
+  }, [open]);
+
+  // In a low window neither side has room, and the opened menu can start below the edge. The second
+  // look is for the opening animation, which starts smaller than the menu.
+  useLayoutEffect(() => {
+    const menu = open && wrapRef.current?.querySelector(".list-dropdown");
+    if (!menu) return;
+    const reveal = () => menu.scrollIntoView?.({ block: "nearest" });
+    reveal();
+    menu.addEventListener("animationend", reveal, { once: true });
   }, [open]);
 
   function toggle() {

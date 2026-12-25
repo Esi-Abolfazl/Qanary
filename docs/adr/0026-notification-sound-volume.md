@@ -38,7 +38,7 @@ outage is never silently swallowed. A config in the state `{notify_volume: 0, bl
 sees `blocked_sound` set and keeps the `"blocked"` direction, while the volume gate suppresses the
 sound and the notification never happens. The alert disappears with no user-visible cause.
 
-Attenuating the native OS banner is not in play: `sendNotification` passes no `sound`, so the
+Attenuating the native OS banner is not in play: `show_banner` passes no `sound`, so the
 banners carry no app-controlled audio.
 
 ## Decision

@@ -349,7 +349,7 @@ export function Settings({
     try {
       await openNotificationSettings();
     } catch (err) {
-      setSaveError(`Couldn't open System Settings. ${err}`);
+      setSaveError(String(err));
     }
   }
 

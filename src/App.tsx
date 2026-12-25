@@ -50,10 +50,15 @@ import { CSS } from "@dnd-kit/utilities";
 // timeout (the HTTPS step has its own 5s), so a straggler can land later than this; that's
 // harmless because a round's snapshot only settles once its last probe lands, and unsettled
 // snapshots are never diffed (ADR-0029). ALERT_MAX_MS caps a batch that keeps re-arming, so an
-// alert can never be starved indefinitely. An outage message that would name what still works waits up
-// to that same cap for a reading that proves it.
+// alert can never be starved indefinitely.
 const ALERT_QUIET_PAD_MS = 1000;
 const ALERT_MAX_MS = 12_000;
+// An outage message that would name what still works waits up to this long for a reading that proves
+// it. A working list answers in a second or two. A dead one needs two probes with 2 s between them,
+// each up to a 5 s connect or handshake timeout: giving up earlier alerts twice for one full cut.
+// shortcut: 8 endpoints are probed at a time, so with 17 or more that still read as working a full cut
+// can take longer and alert twice. Then derive this from their number and `timeout_ms`.
+const ALERT_PROOF_MAX_MS = 20_000;
 // Fallback quiet base when config hasn't loaded yet — matches the backend default timeout.
 const DEFAULT_TIMEOUT_MS = 3000;
 
@@ -237,18 +242,35 @@ function App() {
   const readBanners = () => {
     api.bannerPermission().then(setBanners, () => setBanners((b) => b ?? "unknown"));
   };
+  // The question can be answered with no focus event for this window.
+  useEffect(() => {
+    if (banners !== "not_asked") return;
+    const timer = window.setInterval(readBanners, 5000);
+    return () => window.clearInterval(timer);
+  }, [banners]);
   const [dismissedGap, setDismissedGap] = useState(() => localStorage.getItem(GAP_KEY));
-  function dismissGap(fix: AlertGap["fix"] | null) {
-    if (fix) localStorage.setItem(GAP_KEY, fix);
+  // By its text: one place to fix it can have a milder and a worse message.
+  function dismissGap(text: AlertGap["text"] | null) {
+    if (text) localStorage.setItem(GAP_KEY, text);
     else localStorage.removeItem(GAP_KEY);
-    setDismissedGap(fix);
+    setDismissedGap(text);
   }
   const gap = config && banners && alertGap(config, config.lists.some((l) => l.critical), banners);
   // A dismissed gap that closed is news again when it reopens.
-  const gapClosed = !!config && !!banners && !!dismissedGap && gap?.fix !== dismissedGap;
+  const gapClosed = !!config && !!banners && !!dismissedGap && gap?.text !== dismissedGap;
   useEffect(() => {
     if (gapClosed) dismissGap(null);
   }, [gapClosed]);
+  // Settings shows the "list" gap: having no critical list can be a choice.
+  const shownGap = !notice && gap && gap.fix !== "list" && gap.text !== dismissedGap ? gap : null;
+  // A key press on one of the notice's buttons can end the notice, and the focus with it.
+  const gapKeyRef = useRef(false);
+  useEffect(() => {
+    if (shownGap || modal || !gapKeyRef.current) return;
+    gapKeyRef.current = false;
+    if (document.activeElement === document.body)
+      document.querySelector<HTMLElement>(".hero-menu-btn")?.focus();
+  }, [!!shownGap, modal]);
 
   // App is the only owner of update state (the hero button and Settings both render it), so two
   // views can't hold two answers (audit A12). The refs mirror it synchronously for callbacks: a
@@ -306,7 +328,7 @@ function App() {
   }
 
   // (Re-)arm the flush timer. A change of what is owed pushes the flush out by another quiet
-  // period, and an unproven "still works" holds it, both up to the hard cap from batch start.
+  // period, and an unproven "still works" holds it, each up to its own cap from batch start.
   function armFlush(changed: boolean, awaits: boolean) {
     const now = Date.now();
     const quiet = (configRef.current?.timeout_ms ?? DEFAULT_TIMEOUT_MS) + ALERT_QUIET_PAD_MS;
@@ -315,14 +337,15 @@ function App() {
       // so a longer gap proves the timer never ran: the webview was suspended (system sleep / App
       // Nap). Its batch start is now that whole suspension old on the wall clock, which drives
       // ALERT_MAX_MS negative and collapses the delay to 0ms. Treat it as a fresh batch instead.
-      const longest = awaitsProofRef.current ? ALERT_MAX_MS : quiet;
+      const longest = awaitsProofRef.current ? ALERT_PROOF_MAX_MS : quiet;
       if (now - lastArmedAtRef.current > longest) batchStartRef.current = null;
       lastArmedAtRef.current = now;
     }
     batchStartRef.current ??= now;
     awaitsProofRef.current = awaits;
-    const cap = batchStartRef.current + ALERT_MAX_MS;
-    const due = awaits ? cap : Math.min(lastArmedAtRef.current + quiet, cap);
+    const due = awaits
+      ? batchStartRef.current + ALERT_PROOF_MAX_MS
+      : Math.min(lastArmedAtRef.current + quiet, batchStartRef.current + ALERT_MAX_MS);
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(flushAlerts, Math.max(0, due - now));
   }
@@ -742,12 +765,15 @@ function App() {
           </button>
         </div>
       )}
-      {/* Settings shows the "list" gap: having no critical list can be a choice. */}
-      {!notice && gap && gap.fix !== "list" && gap.fix !== dismissedGap && (
-        <div className="notice" role="status">
+      {shownGap && (
+        <div
+          className="notice"
+          role="status"
+          onClickCapture={(e) => (gapKeyRef.current = e.detail === 0)}
+        >
           <Icon name="alert" size={18} />
-          <span>{gap.text}</span>
-          {gap.fix === "macos" ? (
+          <span>{shownGap.text}</span>
+          {shownGap.fix === "macos" ? (
             <button className="link-btn" onClick={() => api.openNotificationSettings().catch(report)}>
               Open System Settings
             </button>
@@ -756,7 +782,7 @@ function App() {
               Open Settings
             </button>
           )}
-          <button className="notice-close" aria-label="Dismiss" onClick={() => dismissGap(gap.fix)}>
+          <button className="notice-close" aria-label="Dismiss" onClick={() => dismissGap(shownGap.text)}>
             <Icon name="x" size={16} />
           </button>
         </div>

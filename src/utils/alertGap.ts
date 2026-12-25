@@ -20,12 +20,15 @@ export function alertGap(
   banners: BannerPermission,
 ): AlertGap | null {
   const audible = (on: boolean) => on && c.notify_volume > 0;
-  const banner = (on: boolean) => on && banners !== "blocked";
+  const banner = (on: boolean) => on && banners !== "blocked" && banners !== "not_asked";
   if (!banner(c.down_notify) && !audible(c.down_sound)) {
     if (c.down_notify)
       return {
         fix: "macos",
-        text: "macOS is hiding Qanary's notifications, so you won't see outage alerts. Allow them in System Settings.",
+        text:
+          banners === "not_asked"
+            ? "macOS is asking if Qanary may send notifications. Choose Allow, or you won't see outage alerts."
+            : "macOS is hiding Qanary's notifications, so you won't see outage alerts. Allow them in System Settings.",
       };
     if (c.down_sound)
       return {

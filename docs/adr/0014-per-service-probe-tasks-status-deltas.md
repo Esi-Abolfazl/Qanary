@@ -63,9 +63,20 @@ drops it before emitting.
   no network event on this computer. The backoff hid a recovery for up to 120 s.
 - **Sweep** (`look_again`): one "probe now" signal re-checks everything, with no Checking paint and in the
   same round. It is sent when a settled snapshot is no longer cut off, compared with the last settled one, so
-  a Checking paint in between does not hide it. It is also sent when a List's `all_down` turns true outside
-  a round: what the other Lists show can be minutes old, and the alert must know if they still work. A
-  List that goes down because of a sweep's own result sends no second one.
+  a Checking paint in between does not hide it.
+- **Partial sweep** (`check_what_works`): the same, but a Service that already fails sits it out, unless
+  its last reading is older than a critical interval. It is sent
+  when a List's `all_down` turns true outside a round, or when a Service stops answering while a List is
+  down. What the others show can be minutes old, and the alert must know if they still work. The failing
+  Services would hold the shared permits until they time out, and the answer would come too late. A Service
+  that stops during a sweep sends no second one, but a List that goes down does: its proof must be newer than
+  the outage.
+- **Before "offline" is believed**, whatever sat out the last sweep is probed too. Its failure is older than the
+  sweep, and it may work by now: a VPN on the router that drops swaps which List works, with no network event.
+- **Witness.** While a List is down, the first Service that still answers is checked at the critical
+  interval, whatever its List says. With a VPN off and Global filtered, a real cut was otherwise found only
+  when every Service of the non-critical List had failed on its own timer, up to 11 minutes later.
+  When nothing answers, every Service is checked at that interval, so the return is found as fast.
 - **Cancelled probes.** A new round (Refresh, a network change) stops the probes of the old one, one-off
   checks included. Their results were dropped anyway, but they held the shared permits until they timed out.
   A sweep does not cancel a running probe. The Service is probed again after it.

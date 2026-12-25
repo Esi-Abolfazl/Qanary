@@ -28,8 +28,8 @@ We introduce a two-layer frontend test harness:
 **Layer 1 — vitest + jsdom (unit + component):**
 All logic in `src/utils/` is tested with pure-function vitest specs. The `App` component is
 rendered in a jsdom environment against a fully mocked `./api` module (`vi.mock("./api")`),
-so no Tauri runtime is needed. Tauri plugin packages (`@tauri-apps/plugin-notification`,
-`@tauri-apps/plugin-autostart`, etc.) are mocked globally in `src/test/setup.ts`.
+so no Tauri runtime is needed. Tauri plugin packages (`@tauri-apps/plugin-autostart`,
+`@tauri-apps/plugin-updater`, etc.) are mocked globally in `src/test/setup.ts`.
 
 **Layer 2 — Playwright + mockIPC (e2e against Vite dev server):**
 Playwright drives `pnpm dev` (port 1420) in headless Chromium. The `@tauri-apps/api/mocks`

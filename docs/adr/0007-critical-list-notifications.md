@@ -46,10 +46,14 @@ _Transition_ concept. Two forces shaped the design:
   the user asked by name. It is in memory only.
 - The alerts need the webview's timers while the window is hidden, so the window sets
   `backgroundThrottling` to `disabled` (`tauri.conf.json`). macOS honours it from version 14.
-- **macOS permission** (`banners.rs`). On desktop the plugin always answers "granted", and macOS drops the banners
-  of an app that is not allowed, with no error. So Qanary reads the real permission from
-  `UNUserNotificationCenter` (`banner_permission`) and asks for it at launch while macOS has not asked. Before,
-  the first outage only brought up the question. The banners still go through the plugin.
+- **macOS banners go through `UNUserNotificationCenter`** (`banners.rs`), not through the plugin. The plugin uses
+  the older system. It always answers "granted" on desktop, and macOS drops the banners of an app that is not
+  allowed, with no error. Qanary reads the real permission (`banner_permission`) and asks for it at launch while
+  macOS has not asked. Before, the first outage only brought up the question. **Never use both systems in one
+  process:** after the first call to the new one, macOS refuses every banner sent the old way, and only the system log
+  says so. The plugin still sends the banners on other systems, in `tauri dev` and on macOS 10.13. Its JS half is
+  gone: the frontend calls `show_banner`. The one capability left, `allow-is-permission-granted`, is for the script
+  that the plugin runs at page load.
 
 ## Alternatives considered
 

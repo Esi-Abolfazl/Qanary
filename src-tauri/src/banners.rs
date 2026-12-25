@@ -1,7 +1,10 @@
-//! Whether macOS shows Qanary's banners.
+//! Qanary's banners: sending them, and whether macOS shows them.
 //!
-//! The banners go out through `tauri-plugin-notification`, which answers "granted" on every desktop.
-//! macOS drops a banner of an app that is not allowed, with no error, so the permission is read here.
+//! macOS has two notification systems, and an app may use only one: after its first call to the new
+//! one (`UNUserNotificationCenter`), macOS silently refuses every banner sent through the old one.
+//! `tauri-plugin-notification` uses the old one, which can't tell whether the user allowed banners.
+//! So on macOS everything goes through the new one, here. The plugin sends the banners where the new
+//! one doesn't exist: other systems, a dev build with no app bundle, macOS 10.13.
 
 use serde::Serialize;
 
@@ -17,6 +20,17 @@ pub enum BannerPermission {
     NotAsked,
     /// Another system, or not started from an app bundle.
     Unknown,
+}
+
+#[tauri::command]
+pub async fn show_banner(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if macos::available() {
+        return macos::show(&title, &body).await;
+    }
+    use tauri_plugin_notification::NotificationExt;
+    let banner = app.notification().builder().title(title).body(body);
+    banner.show().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -46,7 +60,9 @@ pub async fn open_notification_settings(app: tauri::AppHandle) -> Result<(), Str
 
 /// At launch: let macOS ask the user, if it never did. Otherwise the first outage would only bring up
 /// that question, and its own banner would be lost.
-pub fn ask_once() {
+pub fn init() {
+    #[cfg(target_os = "macos")]
+    macos::show_in_front();
     #[cfg(target_os = "macos")]
     tauri::async_runtime::spawn(async {
         if macos::permission().await == BannerPermission::NotAsked {
@@ -58,22 +74,99 @@ pub fn ask_once() {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::BannerPermission;
-    use block2::RcBlock;
+    use block2::{DynBlock, RcBlock};
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{define_class, msg_send, AnyThread};
+    use objc2_foundation::{NSError, NSString};
     use objc2_user_notifications::{
-        UNAlertStyle, UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSetting,
-        UNNotificationSettings, UNUserNotificationCenter,
+        UNAlertStyle, UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
+        UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
+        UNNotificationSetting, UNNotificationSettings, UNUserNotificationCenter,
+        UNUserNotificationCenterDelegate,
     };
     use std::ptr::NonNull;
     use std::sync::Mutex;
     use std::time::Duration;
     use tokio::sync::oneshot;
 
-    pub async fn permission() -> BannerPermission {
-        // Without an app bundle (`tauri dev`, `cargo test`) `currentNotificationCenter` throws an
-        // Objective-C exception, which would end the process. macOS 10.13 lacks the framework (see
-        // build.rs).
+    define_class!(
+        // SAFETY: NSObject has no rules for subclasses, and there is no `Drop`.
+        #[unsafe(super(NSObject))]
+        #[name = "QanaryBannerDelegate"]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(
+                &self,
+                _center: &UNUserNotificationCenter,
+                _banner: &UNNotification,
+                done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+            ) {
+                // `Alert` is the name that macOS 10.14 and 10.15 know too.
+                #[allow(deprecated)]
+                done.call((UNNotificationPresentationOptions::Alert,));
+            }
+        }
+    );
+
+    /// Without an app bundle (`tauri dev`, `cargo test`) `currentNotificationCenter` throws an
+    /// Objective-C exception, which would end the process. macOS 10.13 lacks the framework (see
+    /// build.rs).
+    pub fn available() -> bool {
         let framework = "/System/Library/Frameworks/UserNotifications.framework";
-        if crate::commands::app_bundle().is_none() || !std::path::Path::new(framework).exists() {
+        crate::commands::app_bundle().is_some() && std::path::Path::new(framework).exists()
+    }
+
+    /// macOS shows no banner of the app in front unless its delegate asks for it.
+    pub fn show_in_front() {
+        if !available() {
+            return;
+        }
+        // SAFETY: `init` is NSObject's, and the class has no fields to set up.
+        let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(), init] };
+        UNUserNotificationCenter::currentNotificationCenter()
+            .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        std::mem::forget(delegate); // macOS keeps only a weak reference
+    }
+
+    /// Hand one banner to macOS. An error means that it was refused, mostly for lack of permission.
+    pub async fn show(title: &str, body: &str) -> Result<(), String> {
+        match tokio::time::timeout(Duration::from_secs(5), send(title, body)).await {
+            Ok(Ok(None)) => Ok(()),
+            Ok(Ok(Some(error))) => Err(error),
+            _ => Err("macOS didn't answer".into()),
+        }
+    }
+
+    /// Not `async`, like `read`.
+    fn send(title: &str, body: &str) -> oneshot::Receiver<Option<String>> {
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(title));
+        content.setBody(&NSString::from_str(body));
+        // A repeated id would replace the older banner in Notification Center.
+        let id = NSString::from_str(&uuid::Uuid::new_v4().to_string());
+        let request =
+            UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
+        let (tx, rx) = oneshot::channel();
+        let tx = Mutex::new(Some(tx));
+        let done = RcBlock::new(move |error: *mut NSError| {
+            // SAFETY: null, or a live object, valid for this call.
+            let error = unsafe { error.as_ref() }.map(|e| e.localizedDescription().to_string());
+            if let Some(tx) = tx.lock().unwrap().take() {
+                let _ = tx.send(error);
+            }
+        });
+        UNUserNotificationCenter::currentNotificationCenter()
+            .addNotificationRequest_withCompletionHandler(&request, Some(&done));
+        rx
+    }
+
+    pub async fn permission() -> BannerPermission {
+        if !available() {
             return BannerPermission::Unknown;
         }
         match tokio::time::timeout(Duration::from_secs(5), read()).await {

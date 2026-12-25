@@ -98,7 +98,7 @@ Cut off is announced once Cut off clears. A rank the user has muted cannot outra
 through to the next audible one. A later round may still escalate (an outage, then Cut off, alerts twice:
 the second is new information). When nothing is owed any more, the batch is dropped. An outage message says
 that another List still works only when a check after the outage proves it. The batch waits for that check,
-at most 12 s, then speaks without the sentence.
+at most 20 s, then speaks without the sentence.
 _Avoid_: alert window, debounce, throttle (those describe the timing mechanism, not the rule)
 
 **Blocked-list alert**:
@@ -190,9 +190,15 @@ _Avoid_: cycle, refresh (Refresh is one way to start it)
 
 **Sweep**:
 Every Service and the WAN probed at once with no Checking paint, in the same round. Sent when the internet is
-back, when a List goes down outside a round, when a new WAN IP needs the block pages read again, and at the
-30 s ceiling (ADR-0014).
+back, when a new WAN IP needs the block pages read again, and at the 30 s ceiling. A **partial sweep** skips the
+Services that already fail. It asks if the internet is still there, when a List goes down outside a round or a
+Service stops answering while a List is down (ADR-0014).
 _Avoid_: refresh, round (a sweep never paints Checking)
+
+**Witness**:
+The first Service that still answers while a List is down. It is checked at the critical interval, because it is
+the proof that the internet is there. When nothing answers, every Service is one (ADR-0014).
+_Avoid_: canary (the app), heartbeat (an icon look)
 
 **Confirm probe**:
 The second probe, about 2 s later, before a scheduled failure of a working Endpoint is shown. Only its

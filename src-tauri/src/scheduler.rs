@@ -88,6 +88,108 @@ pub fn look_again(state: &AppState) {
     let _ = state.probe_now.send(()); // Err just means no subscribers yet: harmless
 }
 
+/// `look_again` for a doubt: is the internet still there? Only what still reads as working can answer
+/// that. The Services that already fail would hold the shared permits until they time out, and the
+/// answer would come too late for the alert (`ALERT_PROOF_MAX_MS` in App.tsx).
+fn check_what_works(state: &AppState) {
+    state.partial_sweep.fetch_add(1, Ordering::SeqCst);
+    let _ = state.probe_now.send(());
+}
+
+/// The rounds and sweeps a probe answers: read before it starts, compared after it.
+#[derive(Clone, Copy, PartialEq)]
+struct Asked {
+    round: u64,
+    sweep: u64,
+    partial_sweep: u64,
+}
+
+impl Asked {
+    fn now(state: &AppState) -> Self {
+        Self {
+            round: state.round.load(Ordering::SeqCst),
+            sweep: state.sweep.load(Ordering::SeqCst),
+            partial_sweep: state.partial_sweep.load(Ordering::SeqCst),
+        }
+    }
+}
+
+/// How a Service stands while its task waits for the next probe.
+struct Standing {
+    /// None of its endpoints works, so it sits out a `check_what_works`. Not when that reading is
+    /// older than a critical interval, or when nothing else answers either: then its own failure can
+    /// be the old news.
+    failing: bool,
+    /// While a list is down, the first Service that still answers is checked at the critical
+    /// interval. It is the proof that the internet is there, and in a list that is not critical that
+    /// proof could be many minutes old. When nothing answers, every Service is: any of them can be
+    /// the first to show that the internet is back.
+    witness: bool,
+}
+
+fn standing(snap: &Snapshot, list_id: &str, service_id: &str) -> Standing {
+    let first_answering = snap
+        .lists
+        .iter()
+        .flat_map(|l| l.services.iter().map(move |s| (&l.id, s)))
+        .find(|(_, s)| s.endpoints.iter().any(crate::probe::answers));
+    Standing {
+        failing: find_service(snap, list_id, service_id)
+            .is_some_and(|s| crate::probe::nothing_answers([s])),
+        witness: snap.lists.iter().any(|l| l.all_down)
+            && first_answering.is_none_or(|(l, s)| l == list_id && s.id == service_id),
+    }
+}
+
+/// Wait until the Service's next probe is due, or something asks for one that `answered` is too old
+/// for. Looks again at least every critical interval, because a list can go down meanwhile.
+async fn until_due(
+    app: &AppHandle,
+    list_id: &str,
+    service_id: &str,
+    (base, critical): (Duration, Duration),
+    answered: Asked,
+    signal_rx: &mut Receiver<()>,
+) {
+    let start = Instant::now();
+    let mut signalled = false;
+    loop {
+        let state = app.state::<AppState>();
+        let Standing { failing, witness } = state
+            .snapshot
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|snap| standing(snap, list_id, service_id))
+            .unwrap_or(Standing {
+                failing: false,
+                witness: false,
+            });
+        let asked = Asked::now(&state);
+        let sits_out = failing && !witness && start.elapsed() < critical;
+        if asked.round != answered.round
+            || asked.sweep != answered.sweep
+            || (asked.partial_sweep != answered.partial_sweep && !sits_out)
+        {
+            if signalled {
+                // On a refresh, settle briefly so the UI's checking paint lands first.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            return;
+        }
+        let pace = if witness { critical } else { base };
+        let left = pace.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(left.min(critical)) => {}
+            // A lagged receiver is fine: the counters above say what was asked.
+            _ = signal_rx.recv() => signalled = true,
+        }
+    }
+}
+
 /// How long network changes may keep the snapshot from settling.
 const NETWORK_UNSETTLED_MAX: Duration = Duration::from_secs(30);
 
@@ -137,20 +239,19 @@ async fn run_service_task(
 ) {
     // True while the probe about to run is the second look at a failure (see `newly_failing`).
     let mut confirming = false;
-    // The last `look_again` this task has answered.
-    let mut swept = app.state::<AppState>().sweep.load(Ordering::SeqCst);
+    // What this task's last published probe answered.
+    let mut answered = Asked::now(&app.state::<AppState>());
 
     loop {
-        // Order matters: drain, then the round and the sweep, then the clients. A Refresh or
+        // Order matters: drain, then the round and the sweeps, then the clients. A Refresh or
         // network change that lands after the drain still has its signal waiting, and one that
         // lands after the round is read makes this result stale.
         drain(&mut signal_rx);
         // Read the live settings, then DROP each guard before any await (the config can mutate;
         // we always pick up the latest). Honour the floor.
-        let (round, sweep, base, timeout_ms, check_block, clients, sem, memory) = {
+        let (asked, base, fast, timeout_ms, check_block, clients, sem, memory) = {
             let state = app.state::<AppState>();
-            let round = state.round.load(Ordering::SeqCst);
-            let sweep = state.sweep.load(Ordering::SeqCst);
+            let asked = Asked::now(&state);
             let clients = state.clients.lock().unwrap().clone();
             let cfg = state.config.lock().unwrap();
             // Base interval is decided by this Service's parent list criticality.
@@ -160,16 +261,19 @@ async fn run_service_task(
                 .find(|l| l.id == list_id)
                 .map(|l| l.critical)
                 .unwrap_or(false);
-            let base = Duration::from_secs(base_interval(
-                critical,
-                cfg.critical_interval_secs,
-                cfg.noncritical_interval_secs,
-            ));
+            let interval = |critical| {
+                Duration::from_secs(base_interval(
+                    critical,
+                    cfg.critical_interval_secs,
+                    cfg.noncritical_interval_secs,
+                ))
+            };
+            let (base, fast) = (interval(critical), interval(true));
             let check_block = cfg.checks_block(&service);
             (
-                round,
-                sweep,
+                asked,
                 base,
+                fast,
                 cfg.timeout_ms,
                 check_block,
                 clients,
@@ -182,6 +286,7 @@ async fn run_service_task(
         let probe =
             crate::probe::probe_service(&service, &clients, &sem, timeout_ms, check_block, &memory);
         let state = app.state::<AppState>();
+        let round = asked.round;
         let Some(status) = unless_new_round(probe, &state.round, round, &mut signal_rx).await
         else {
             continue; // everything shows Checking again: probe at once
@@ -209,33 +314,19 @@ async fn run_service_task(
             Origin {
                 generation,
                 round,
-                in_sweep: sweep != swept,
+                in_sweep: (asked.sweep, asked.partial_sweep)
+                    != (answered.sweep, answered.partial_sweep),
             },
             |_| status,
         ) {
             Landing::Applied => crate::tray::update_icon(&app),
-            // The new round's signal is still waiting, or about to come: it ends the wait below.
+            // The round has moved on: the wait below ends at once.
             Landing::OldRound | Landing::Dropped => {}
         }
-        swept = sweep;
+        answered = asked;
 
-        // `look_again` was called while this probe ran, and the probe took its signal: what it found
-        // is from before that.
-        if state.sweep.load(Ordering::SeqCst) != sweep {
-            continue;
-        }
-
-        // Wait the interval, but wake early on a "probe now" signal.
-        tokio::select! {
-            _ = tokio::time::sleep(jitter(base)) => {}
-            recv = signal_rx.recv() => {
-                // On a refresh, settle briefly so the UI's checking paint lands first.
-                if recv.is_ok() {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                // recv Err (lagged/closed) just falls through to re-probe — harmless.
-            }
-        }
+        let paces = (jitter(base), jitter(fast.min(base)));
+        until_due(&app, &list_id, &service.id, paces, answered, &mut signal_rx).await;
     }
 }
 
@@ -294,7 +385,7 @@ enum Landing {
 struct Origin {
     generation: u64,
     round: u64,
-    /// The Service's first result after a `look_again`, which measures everything already.
+    /// The Service's first result after a sweep, which measures already what this result could ask.
     in_sweep: bool,
 }
 
@@ -339,12 +430,16 @@ fn land(
     let Some(snap) = guard.as_mut() else {
         return Landing::Dropped;
     };
-    let Some(next) = find_service(snap, list_id, service_id).map(derive) else {
+    let Some(shown) = find_service(snap, list_id, service_id) else {
         return Landing::Dropped;
     };
+    let next = derive(shown);
+    // Not "it answered before": a one-off check shows Checking by now. In a list that was down
+    // already, it was failing before that check too.
+    let stopped = !crate::probe::nothing_answers([shown]) && crate::probe::nothing_answers([&next]);
 
     let down_lists = |snap: &Snapshot| snap.lists.iter().map(|l| l.all_down).collect::<Vec<_>>();
-    let (was_settled, was_down) = (snap.settled, down_lists(snap));
+    let (was_settled, was_down, was_cut_off) = (snap.settled, down_lists(snap), snap.cut_off);
     let Some(delta) = recompute_delta(snap, list_id, next) else {
         return Landing::Dropped;
     };
@@ -370,14 +465,32 @@ fn land(
         app.emit(EVENT_SERVICE, &delta)
     };
 
-    // Look at everything now rather than let each service wait out its interval:
-    // - the internet is back (a service that failed early in this round would stay down);
-    // - a list went down, and what the other lists show can be minutes old: is it only this list, or
-    //   the whole internet? Not in a round in flight or a sweep, which measure everything already, so
-    //   one list going down can't start a chain.
+    let stopped = stopped
+        && snap
+            .lists
+            .iter()
+            .zip(&was_down)
+            .any(|(l, was)| l.id == list_id && !was);
+
+    // Look now rather than let each service wait out its interval. A round in flight measures
+    // everything anyway.
     let went_down = was_down.iter().zip(&is_down).any(|(was, is)| *is && !*was);
-    if back_online || (was_settled && went_down && !origin.in_sweep) {
+    let newly_cut_off = snap.cut_off && !was_cut_off;
+    if back_online {
+        // A service that failed early in this round would stay down.
         look_again(&state);
+    } else if was_settled && newly_cut_off && origin.in_sweep {
+        // What sat out this sweep failed before it, and may work by now: a VPN on the router that
+        // drops swaps which list works. Only those answer this; the rest have just been measured.
+        let _ = state.probe_now.send(());
+    } else if was_settled
+        && (went_down
+            || newly_cut_off
+            // A sweep's own failures ask nothing new, or each would start the next one.
+            || (stopped && is_down.contains(&true) && !origin.in_sweep))
+    {
+        // Is it only this, or the whole internet? What the others show can be minutes old.
+        check_what_works(&state);
     } else if was_settled && was_down != is_down {
         state.wan_now.notify_one(); // the IP may have changed with it
     }

@@ -143,6 +143,7 @@ pub fn run() {
                 generation: std::sync::atomic::AtomicU64::new(0),
                 round: std::sync::atomic::AtomicU64::new(0),
                 sweep: std::sync::atomic::AtomicU64::new(0),
+                partial_sweep: std::sync::atomic::AtomicU64::new(0),
                 network_unsettled_since: Mutex::new(None),
                 block_memory: probe::BlockMemory::default(),
                 was_cut_off: std::sync::atomic::AtomicBool::new(false),
@@ -179,7 +180,7 @@ pub fn run() {
             // Spawn the network-change watcher: fires probe_now on wifi/ethernet/VPN changes.
             netwatch::spawn_netwatch_task(app.handle());
 
-            banners::ask_once();
+            banners::init();
 
             // Release only: a dev build must not make itself the login item.
             #[cfg(all(target_os = "macos", not(debug_assertions)))]
@@ -221,6 +222,7 @@ pub fn run() {
             commands::import_config,
             commands::take_load_warning,
             commands::restart_app,
+            banners::show_banner,
             banners::banner_permission,
             banners::open_notification_settings,
         ])

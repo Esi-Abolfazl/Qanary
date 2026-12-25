@@ -29,6 +29,7 @@ vi.mock("./api", () => ({
   importConfig: vi.fn(),
   takeLoadWarning: vi.fn(),
   bannerPermission: vi.fn(),
+  showBanner: vi.fn(),
   openNotificationSettings: vi.fn(),
 }));
 
@@ -1742,10 +1743,7 @@ describe("App", () => {
       return vi.mocked(api.onStatusUpdate).mock.calls[0][0];
     }
 
-    /**
-     * Advance `ms` of batch time, then drain one more tick: `notify()` awaits the permission
-     * check before calling sendNotification, so the flush's own timer firing is not enough.
-     */
+    /** Advance `ms` of batch time, then drain one more tick. */
     async function settle(ms: number) {
       await vi.advanceTimersByTimeAsync(ms);
       await vi.advanceTimersByTimeAsync(0);
@@ -1755,7 +1753,7 @@ describe("App", () => {
     // settled (the rollups are left alone on purpose). A critical list that is fully blocked was
     // already alerted; the Checking row must not make its re-check look like a *new* block.
     it("re-checking a service of an already-blocked critical list does not alert again", async () => {
-      const { sendNotification } = await import("@tauri-apps/plugin-notification");
+      const showBanner = vi.mocked(api.showBanner);
       const handleSnapshot = await mount({ down_notify: true, blocked_notify: true });
       const onDelta = vi.mocked(api.onServiceUpdate).mock.calls[0][0];
       const blockedService = {
@@ -1780,54 +1778,54 @@ describe("App", () => {
       handleSnapshot(CRIT);
       handleSnapshot(BLOCKED); // the list becomes fully blocked: one alert, once the batch settles
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledTimes(1);
 
       onDelta(delta(CHECKING.lists[0].services[0])); // the user clicks the service: it shows Checking …
       await settle(QUIET_MS);
       onDelta(delta(blockedService)); // … and is still blocked
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1); // no second alert
+      expect(showBanner).toHaveBeenCalledTimes(1); // no second alert
     });
 
     it("cut-off fires exactly one down notification on entry, silent on recovery/first-load", async () => {
-      const { sendNotification } = await import("@tauri-apps/plugin-notification");
+      const showBanner = vi.mocked(api.showBanner);
       const handleSnapshot = await mount({ down_notify: true });
 
       // false → true: fires once, but only after the batch settles.
       handleSnapshot({ ...SNAPSHOT, cut_off: true });
-      expect(sendNotification).not.toHaveBeenCalled();
+      expect(showBanner).not.toHaveBeenCalled();
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledWith(OFFLINE);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledWith(OFFLINE);
+      expect(showBanner).toHaveBeenCalledTimes(1);
 
       // true → true: no change, no edge, no new batch.
       handleSnapshot({ ...SNAPSHOT, cut_off: true });
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledTimes(1);
 
       // true → false: recovery is a cut-off change (so it opens a batch), but with nothing
       // pending the flush has nothing to say.
       handleSnapshot({ ...SNAPSHOT, cut_off: false });
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledTimes(1);
     });
 
     // The reported bug: disconnecting alerted twice — the inline cut-off alert plus the
     // batched critical-list outage. Cut-off subsumes the outage, so it must speak alone.
     it("disconnect in one step → exactly one notification, the offline one", async () => {
-      const { sendNotification } = await import("@tauri-apps/plugin-notification");
+      const showBanner = vi.mocked(api.showBanner);
       const handleSnapshot = await mount({ down_notify: true });
       handleSnapshot(CRIT);
 
       handleSnapshot({ ...CRIT_DOWN, cut_off: true });
       await settle(QUIET_MS);
 
-      expect(sendNotification).toHaveBeenCalledTimes(1);
-      expect(sendNotification).toHaveBeenCalledWith(OFFLINE);
+      expect(showBanner).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledWith(OFFLINE);
     });
 
     it("disconnect split across probe waves → still exactly one notification", async () => {
-      const { sendNotification } = await import("@tauri-apps/plugin-notification");
+      const showBanner = vi.mocked(api.showBanner);
       const handleSnapshot = await mount({ down_notify: true });
       handleSnapshot(CRIT);
 
@@ -1835,47 +1833,47 @@ describe("App", () => {
       // have flushed on its own and alerted "Total outage".
       handleSnapshot(CRIT_DOWN);
       await settle(3000);
-      expect(sendNotification).not.toHaveBeenCalled();
+      expect(showBanner).not.toHaveBeenCalled();
 
       // Wave 2, ~3s later: the last endpoint fails and cut-off trips. Re-arms the same batch.
       handleSnapshot({ ...CRIT_DOWN, cut_off: true });
       await settle(QUIET_MS);
 
-      expect(sendNotification).toHaveBeenCalledTimes(1);
-      expect(sendNotification).toHaveBeenCalledWith(OFFLINE);
+      expect(showBanner).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledWith(OFFLINE);
     });
 
     it("the quiet window tracks timeout_ms", async () => {
-      const { sendNotification } = await import("@tauri-apps/plugin-notification");
+      const showBanner = vi.mocked(api.showBanner);
       // timeout_ms 9000 → quiet 10_000, still under the 12s cap.
       const handleSnapshot = await mount({ down_notify: true, timeout_ms: 9000 });
 
       handleSnapshot({ ...SNAPSHOT, cut_off: true });
       await settle(QUIET_MS);
-      expect(sendNotification).not.toHaveBeenCalled();
+      expect(showBanner).not.toHaveBeenCalled();
 
       await settle(4000);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledTimes(1);
     });
 
     it("an outage suppressed by cut-off is announced once cut-off clears", async () => {
-      const { sendNotification } = await import("@tauri-apps/plugin-notification");
+      const showBanner = vi.mocked(api.showBanner);
       const handleSnapshot = await mount({ down_notify: true });
       handleSnapshot(CRIT);
 
       // Outage + cut-off together: only "You're offline" speaks, the outage stays pending.
       handleSnapshot({ ...CRIT_DOWN, cut_off: true });
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
-      expect(sendNotification).toHaveBeenCalledWith(OFFLINE);
+      expect(showBanner).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledWith(OFFLINE);
 
       // Partial recovery: something is reachable again so cut-off clears, but the critical
       // list is still all_down. There is no new Transition edge — the retained entry is the
       // only reason the user hears about the surviving outage.
       handleSnapshot({ ...CRIT_DOWN, cut_off: false });
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(2);
-      expect(sendNotification).toHaveBeenLastCalledWith({
+      expect(showBanner).toHaveBeenCalledTimes(2);
+      expect(showBanner).toHaveBeenLastCalledWith({
         title: "Outage",
         body: "\u2068Internet\u2069 is unreachable.",
       });
@@ -1883,12 +1881,12 @@ describe("App", () => {
 
     // A11: the held outage belongs to a list the user deleted while offline.
     it("an outage held behind a cut-off is dropped when its list is deleted meanwhile", async () => {
-      const { sendNotification } = await import("@tauri-apps/plugin-notification");
+      const showBanner = vi.mocked(api.showBanner);
       const handleSnapshot = await mount({ down_notify: true });
       handleSnapshot(CRIT);
       handleSnapshot({ ...CRIT_DOWN, cut_off: true });
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1); // "You're offline"; outage held
+      expect(showBanner).toHaveBeenCalledTimes(1); // "You're offline"; outage held
 
       // Same flags as mount(): only the list is gone, so reconcile is what keeps it quiet.
       vi.mocked(api.removeList).mockResolvedValue({ ...CONFIG, down_notify: true, lists: [] });
@@ -1904,19 +1902,19 @@ describe("App", () => {
       // The next settled round still carries the list (the backend's lags the delete): no alert.
       handleSnapshot({ ...CRIT_DOWN, cut_off: false });
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledTimes(1);
     });
 
     it("escalation: an outage alert, then a later cut-off edge, alerts twice", async () => {
-      const { sendNotification } = await import("@tauri-apps/plugin-notification");
+      const showBanner = vi.mocked(api.showBanner);
       const handleSnapshot = await mount({ down_notify: true });
       handleSnapshot(CRIT);
 
       // Round 1 settles with no cut-off → the outage speaks.
       handleSnapshot(CRIT_DOWN);
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
-      expect(sendNotification).toHaveBeenCalledWith({
+      expect(showBanner).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledWith({
         title: "Outage",
         body: "\u2068Internet\u2069 is unreachable.",
       });
@@ -1924,22 +1922,22 @@ describe("App", () => {
       // A later round reaches cut-off — new, worse information, so it speaks too.
       handleSnapshot({ ...CRIT_DOWN, cut_off: true });
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(2);
-      expect(sendNotification).toHaveBeenLastCalledWith(OFFLINE);
+      expect(showBanner).toHaveBeenCalledTimes(2);
+      expect(showBanner).toHaveBeenLastCalledWith(OFFLINE);
     });
 
     // The reported burst: every Refresh / network-change round is preceded by a checking
     // snapshot whose all_down:false read as a full recovery, so each round cost one fake
     // "Recovered" plus one real "Total outage". On a macOS wake there are several such rounds.
     it("a checking snapshot is never diffed — a refresh mid-outage stays silent", async () => {
-      const { sendNotification } = await import("@tauri-apps/plugin-notification");
+      const showBanner = vi.mocked(api.showBanner);
       const handleSnapshot = await mount({ down_notify: true, up_notify: true });
       handleSnapshot(CRIT);
 
       handleSnapshot(CRIT_DOWN);
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
-      expect(sendNotification).toHaveBeenLastCalledWith({
+      expect(showBanner).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenLastCalledWith({
         title: "Outage",
         body: "\u2068Internet\u2069 is unreachable.",
       });
@@ -1947,12 +1945,12 @@ describe("App", () => {
       // The placeholder round: repaint only.
       handleSnapshot(CHECKING);
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledTimes(1);
 
       // Probes land, still down — same settled state as the baseline, so still no news.
       handleSnapshot(CRIT_DOWN);
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledTimes(1);
     });
 
     // A suspension freezes the webview's timers while the wall clock keeps running. The batch's
@@ -1963,7 +1961,7 @@ describe("App", () => {
     // system sleep and `handleWake` owns the case instead. In between, the guard is the only
     // protection (App Nap, a paused debugger, severe CPU starvation).
     it("a batch that outlived a suspension gets a fresh quiet window, not a 0ms flush", async () => {
-      const { sendNotification } = await import("@tauri-apps/plugin-notification");
+      const showBanner = vi.mocked(api.showBanner);
       const handleSnapshot = await mount({ down_notify: true });
       handleSnapshot(CRIT);
 
@@ -1975,10 +1973,10 @@ describe("App", () => {
       // Resumed: the first edge must still be held for the full quiet window.
       handleSnapshot({ ...CRIT_DOWN, cut_off: true });
       await settle(1);
-      expect(sendNotification).not.toHaveBeenCalled();
+      expect(showBanner).not.toHaveBeenCalled();
 
       await settle(QUIET_MS);
-      expect(sendNotification).toHaveBeenCalledTimes(1);
+      expect(showBanner).toHaveBeenCalledTimes(1);
       nowSpy.mockRestore();
     });
 
@@ -2002,7 +2000,7 @@ describe("App", () => {
       }
 
       it("a wake with connectivity already back alerts nothing", async () => {
-        const { sendNotification } = await import("@tauri-apps/plugin-notification");
+        const showBanner = vi.mocked(api.showBanner);
         const handleSnapshot = await mount({ down_notify: true, up_notify: true });
         handleSnapshot(CRIT); // baseline: everything up
 
@@ -2011,20 +2009,20 @@ describe("App", () => {
         // Post-wake, the network stack is not up yet: probes fail fast and settle to cut-off.
         handleSnapshot({ ...CRIT_DOWN, cut_off: true });
         await settle(QUIET_MS);
-        expect(sendNotification).not.toHaveBeenCalled();
+        expect(showBanner).not.toHaveBeenCalled();
 
         // Wifi/DHCP/DNS finish; the network proves itself and closes the window early.
         handleSnapshot(CRIT);
         await settle(QUIET_MS);
-        expect(sendNotification).not.toHaveBeenCalled();
+        expect(showBanner).not.toHaveBeenCalled();
 
         // The grace cap passing changes nothing — the window is already closed.
         await settle(WAKE_GRACE_MAX_MS);
-        expect(sendNotification).not.toHaveBeenCalled();
+        expect(showBanner).not.toHaveBeenCalled();
       });
 
       it("an outage that began during the sleep is announced once, after the window", async () => {
-        const { sendNotification } = await import("@tauri-apps/plugin-notification");
+        const showBanner = vi.mocked(api.showBanner);
         const handleSnapshot = await mount({ down_notify: true });
         handleSnapshot(CRIT); // baseline: everything up
 
@@ -2033,13 +2031,13 @@ describe("App", () => {
         // Still nothing reachable, round after round — held while the window is open.
         handleSnapshot({ ...CRIT_DOWN, cut_off: true });
         await settle(QUIET_MS);
-        expect(sendNotification).not.toHaveBeenCalled();
+        expect(showBanner).not.toHaveBeenCalled();
 
         // The window expires. One diff against the pre-sleep baseline, one alert.
         await settle(WAKE_GRACE_MAX_MS);
         await settle(QUIET_MS);
-        expect(sendNotification).toHaveBeenCalledTimes(1);
-        expect(sendNotification).toHaveBeenCalledWith(OFFLINE);
+        expect(showBanner).toHaveBeenCalledTimes(1);
+        expect(showBanner).toHaveBeenCalledWith(OFFLINE);
       });
 
       /** A wake nobody has observed yet: the wall clock jumps, no heartbeat tick runs. */
@@ -2051,7 +2049,7 @@ describe("App", () => {
       // A09: the frozen flush timer can be the first callback after resume. It must not
       // describe the sleep; the grace window pays out what the batch owed, once.
       it("a flush that fires before the heartbeat after a wake waits out the grace window", async () => {
-        const { sendNotification } = await import("@tauri-apps/plugin-notification");
+        const showBanner = vi.mocked(api.showBanner);
         const handleSnapshot = await mount({ down_notify: true });
         handleSnapshot(CRIT);
         // Edge at mount time: flush due at +6000 (quiet window), heartbeat ticks at +5000, +10000.
@@ -2060,15 +2058,15 @@ describe("App", () => {
 
         jumpClock(3_600_000);
         await settle(1_000); // the flush (+6000) runs before the next tick (+10000)
-        expect(sendNotification).not.toHaveBeenCalled();
+        expect(showBanner).not.toHaveBeenCalled();
 
         await settle(WAKE_GRACE_MAX_MS);
         await settle(QUIET_MS);
-        expect(sendNotification).toHaveBeenCalledTimes(1);
+        expect(showBanner).toHaveBeenCalledTimes(1);
       });
 
       it("a snapshot that arrives first after a wake opens the grace window", async () => {
-        const { sendNotification } = await import("@tauri-apps/plugin-notification");
+        const showBanner = vi.mocked(api.showBanner);
         // up_notify: diffing the post-wake cut-off would make the recovery below an "up" edge.
         const handleSnapshot = await mount({ down_notify: true, up_notify: true });
         handleSnapshot(CRIT);
@@ -2076,44 +2074,44 @@ describe("App", () => {
         jumpClock(3_600_000);
         handleSnapshot({ ...CRIT_DOWN, cut_off: true }); // network not up yet
         await settle(QUIET_MS);
-        expect(sendNotification).not.toHaveBeenCalled();
+        expect(showBanner).not.toHaveBeenCalled();
 
         handleSnapshot(CRIT); // back before the window closed
         await settle(WAKE_GRACE_MAX_MS + QUIET_MS);
-        expect(sendNotification).not.toHaveBeenCalled();
+        expect(showBanner).not.toHaveBeenCalled();
       });
 
       // A10: a cut-off alone, with no critical list down, is owed too.
       it("a cut-off edge the sleep interrupted is still announced, once", async () => {
-        const { sendNotification } = await import("@tauri-apps/plugin-notification");
+        const showBanner = vi.mocked(api.showBanner);
         const handleSnapshot = await mount({ down_notify: true });
         handleSnapshot(SNAPSHOT); // non-critical only: cut-off is the sole edge
 
         handleSnapshot({ ...SNAPSHOT, cut_off: true });
         await sleepAndWake(3_600_000);
-        expect(sendNotification).not.toHaveBeenCalled();
+        expect(showBanner).not.toHaveBeenCalled();
 
         await settle(WAKE_GRACE_MAX_MS);
         await settle(QUIET_MS);
-        expect(sendNotification).toHaveBeenCalledTimes(1);
-        expect(sendNotification).toHaveBeenCalledWith(OFFLINE);
+        expect(showBanner).toHaveBeenCalledTimes(1);
+        expect(showBanner).toHaveBeenCalledWith(OFFLINE);
       });
 
       it("an edge the sleep interrupted is still announced, once", async () => {
-        const { sendNotification } = await import("@tauri-apps/plugin-notification");
+        const showBanner = vi.mocked(api.showBanner);
         const handleSnapshot = await mount({ down_notify: true });
         handleSnapshot(CRIT);
 
         // The outage lands, opening a batch — then the machine sleeps before it can flush.
         handleSnapshot(CRIT_DOWN);
         await sleepAndWake(3_600_000);
-        expect(sendNotification).not.toHaveBeenCalled();
+        expect(showBanner).not.toHaveBeenCalled();
 
         // Nothing new arrives; the window expires and pays out what the batch still owed.
         await settle(WAKE_GRACE_MAX_MS);
         await settle(QUIET_MS);
-        expect(sendNotification).toHaveBeenCalledTimes(1);
-        expect(sendNotification).toHaveBeenCalledWith({
+        expect(showBanner).toHaveBeenCalledTimes(1);
+        expect(showBanner).toHaveBeenCalledWith({
           title: "Outage",
           body: "\u2068Internet\u2069 is unreachable.",
         });
@@ -2123,7 +2121,7 @@ describe("App", () => {
       // running. Reading that as a wake held the outage in a grace window until the recovery
       // overwrote it: the user heard only "Recovered".
       it("a throttled hidden window is not a wake: the outage alerts on time", async () => {
-        const { sendNotification } = await import("@tauri-apps/plugin-notification");
+        const showBanner = vi.mocked(api.showBanner);
         const handleSnapshot = await mount({ down_notify: true });
         handleSnapshot(CRIT);
 
@@ -2134,8 +2132,8 @@ describe("App", () => {
 
         handleSnapshot({ ...CRIT_DOWN, cut_off: true });
         await settle(QUIET_MS);
-        expect(sendNotification).toHaveBeenCalledTimes(1);
-        expect(sendNotification).toHaveBeenCalledWith(OFFLINE);
+        expect(showBanner).toHaveBeenCalledTimes(1);
+        expect(showBanner).toHaveBeenCalledWith(OFFLINE);
       });
     });
   });

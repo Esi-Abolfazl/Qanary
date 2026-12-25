@@ -12,7 +12,7 @@
  *
  * Naming: --state-* and --brand-* are CONSTANT across light/dark and across
  * in-app surfaces — a green dot means the same thing everywhere. (The tray icon
- * is drawn in Rust and still uses the previous palette — see docs/TODO.md.)
+ * is drawn in Rust with the same --mood-* values; a Rust test compares them.)
  * Everything wrapped in light-dark() is theme-adaptive chrome.
  */
 

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// Mock notify to prevent Tauri plugin-notification from loading
+// No backend here to show a banner
 vi.mock("./notify", () => ({ notify: vi.fn().mockResolvedValue(undefined) }));
 
 import { buildMessage, effectiveDir, fireBatch, observe, type Armed, type Told } from "./alerts";

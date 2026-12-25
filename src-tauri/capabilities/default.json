@@ -7,7 +7,7 @@
     "core:default",
     "opener:default",
     "updater:default",
-    "notification:default",
+    "notification:allow-is-permission-granted",
     "autostart:default",
     "dialog:default"
   ]

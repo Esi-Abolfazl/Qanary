@@ -35,8 +35,8 @@ two copies of one piece of live state, each updated on its own schedule.
   generation isn't current. The check runs under the snapshot lock, and so does every emit.
 - *Amended 2026-12-25:* **and a round.** Each Checking paint bumps `AppState.round` under the snapshot lock. A probe
   that began in an older round describes the network from before a Refresh or a network change. Its result
-  is dropped, and the Service is probed again at once. The slow probe runs to its end first: it is
-  dropped, not cancelled. The order of the locks is written at the top of `state.rs`.
+  is dropped, and the Service is probed again at once. The new round cancels a probe that is still running
+  (ADR-0014). The order of the locks is written at the top of `state.rs`.
 - **App owns the updater.** App holds phase, version and progress and passes them to Settings as
   one `updater` prop with `check` and `installNow`. Once a download starts, `update.ts` pins that
   handle, and `nextUpdatePhase` keeps `downloading`/`ready` even when a newer version is seen: what

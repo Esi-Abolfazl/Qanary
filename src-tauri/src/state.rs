@@ -49,6 +49,8 @@ pub struct AppState {
     /// Bumped by every `scheduler::look_again`: a "probe now" with no Checking paint, so with no new
     /// round. A Service probe task compares it to know which sweep its result answers.
     pub sweep: AtomicU64,
+    /// The same for `scheduler::check_what_works`, which skips the Services that already fail.
+    pub partial_sweep: AtomicU64,
     /// When network changes began to keep the snapshot unsettled; `None` once it has settled. Caps
     /// how long they can restart the round (`scheduler::may_repaint`).
     pub network_unsettled_since: Mutex<Option<Instant>>,
