@@ -64,7 +64,7 @@ There are more alerts:
 Add services from the modal. Each non-blank line is one service. Editing a service shows its label and endpoints as two separate fields.
 
 - **Custom ports** — `host:port` to probe a specific port instead of 443. Example: `api.example.com:8080`. On a port other than 443, a service that accepts the TCP connection but does not answer HTTPS shows as **TCP only**, not Blocked. So a mail or SSH server reads as reachable. A wildcard such as `*.example.com` is checked by TCP connection only, so it shows as **TCP only** too.
-- **Multi-endpoint** — comma-separate hosts on one line. Example: `Mail: smtp.example.com:465, imap.example.com:993`. The row rolls up reachable / blocked / down; expand to see each endpoint and latency.
+- **Multi-endpoint** — comma-separate hosts on one line. Example: `Mail: smtp.example.com:465, imap.example.com:993`. In **Edit**, the hosts are one per line. The row rolls up reachable / blocked / down; expand to see each endpoint and latency.
 - **Bulk input** — paste many lines at once. One service per line.
 - **Label** — prefix with `Label:` to name it (`Search: google.com`). Without a label, the first host becomes the name.
 

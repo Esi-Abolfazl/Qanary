@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { getConfig } from "./api";
 import "./tokens.css";
 import { applyTheme, loadTheme } from "./theme";
 
@@ -14,10 +15,15 @@ const backend =
     ? import("./dev/mockTauri")
     : Promise.resolve();
 
-backend.then(() =>
-  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>,
-  ),
-);
+// The status icon has to be known before the first paint, or the orb would change shape after it.
+// App reads the config again, and reports a failure.
+backend
+  .then(getConfig)
+  .then((config) => config.status_icon, () => undefined)
+  .then((statusIcon) =>
+    ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+      <React.StrictMode>
+        <App statusIcon={statusIcon} />
+      </React.StrictMode>,
+    ),
+  );

@@ -72,6 +72,9 @@ body,
   height: 8px;
   background: transparent;
 }
+::-webkit-scrollbar-corner {
+  background: transparent; /* white in dark mode, beside a text box's resize handle */
+}
 ::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
@@ -536,6 +539,18 @@ body {
 /* Every vertical size from here down is a whole number of pixels (note the px line-heights):
  * a fractional card height shifts every card below it onto a different sub-pixel, and labels
  * then round differently from one list to the next. */
+.hero-text {
+  min-height: 69px; /* the headline and two lines: with .hero-sentence, no sentence moves the lists */
+}
+.hero-sentence {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; /* its title has the rest */
+  overflow: hidden;
+}
+.hero-text-proxy {
+  min-height: 88px;
+}
 .hero-headline {
   font-family: var(--font-brand);
   font-size: var(--text-xl);
@@ -555,6 +570,9 @@ body {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--sp-1); /* a 15-character address and the update button fit one line at 400px and 441px */
+  --update-w: 88px;
+  --update-pad: 0 13px 0 10px;
+  --update-text: inline;
   margin-top: 12px;
 }
 .hero-recoil .hero-headline,
@@ -1245,7 +1263,7 @@ body {
   align-items: center;
   gap: 7px;
   min-width: 0;
-  min-height: var(--h-control); /* a full IPv6 address can take a second line */
+  min-height: var(--h-control);
   padding: 4px 9px;
   border-radius: var(--r-control);
   font-size: var(--text-xs);
@@ -1254,6 +1272,11 @@ body {
   background: var(--btn-bg);
   border: 1px solid var(--btn-border);
   box-shadow: var(--btn-shadow);
+}
+/* Always leaves the update button its room, so the chip breaks the same way with and without it. */
+.wan-long {
+  max-width: calc(100% - var(--update-w) - var(--sp-1));
+  padding-block: 0; /* two lines of address in the height of one control */
 }
 .wan > :not(.wan-ip) {
   flex: none;
@@ -1309,8 +1332,8 @@ body {
   gap: 3px;
   height: var(--h-control);
   justify-content: center;
-  min-width: 88px; /* one width in every phase, so the footer never wraps differently */
-  padding: 0 13px 0 10px;
+  min-width: var(--update-w); /* one width in every phase, so the footer never wraps differently */
+  padding: var(--update-pad);
   border: 0;
   border-radius: var(--r-control);
   font: inherit;
@@ -1431,18 +1454,34 @@ body {
 }
 
 /* Narrow windows: the update button is an icon (or the percentage), so it stays beside the chip. */
+.update-btn:not([data-phase="downloading"]) .update-btn-text {
+  display: var(--update-text);
+}
 @media (max-width: 440px) {
-  .update-btn[data-phase] {
-    justify-content: center;
-    width: 44px;
-    min-width: 0;
-    padding: 0;
+  .hero-footer {
+    --update-w: 44px;
+    --update-pad: 0;
+    --update-text: none;
   }
-  .update-btn:not([data-phase="downloading"]) .update-btn-text {
+}
+@media (max-width: 480px) {
+  .hero-footer:has(.wan-long) {
+    --update-w: 44px;
+    --update-pad: 0;
+    --update-text: none;
+  }
+}
+
+/* A long address needs the room below these widths. The chip's title still says what is left out. */
+@media (max-width: 760px) {
+  .wan-long .wan-last {
     display: none;
   }
-  .wan-last-v6 {
-    display: none; /* the address needs the room; the chip's title still says it is the last one */
+}
+@media (max-width: 440px) {
+  .wan-long .wan-cc,
+  .wan-long .wan-sep {
+    display: none;
   }
 }
 
@@ -2708,6 +2747,31 @@ body {
   flex-direction: column;
   gap: 10px;
 }
+/* Only the fields scroll, so the title, a failed save and the buttons stay in view. */
+.modal-service {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.modal-service .modal-title {
+  margin-bottom: 10px;
+}
+.modal-service .modal-form {
+  min-height: 0;
+}
+.modal-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  margin: 0 -18px;
+  padding: 4px 10px 4px 18px; /* 10px and the 8px bar; 4px keeps a focus ring whole */
+  overflow-y: scroll;
+  scroll-padding: 4px 0;
+}
+.modal-fields > * {
+  flex: none;
+}
 .modal-row {
   display: flex;
   gap: 8px;
@@ -2869,6 +2933,9 @@ body {
   font-size: 14px;
   line-height: 1.5;
   resize: vertical;
+}
+.modal-hosts {
+  min-height: 60px; /* two lines; its rows give the rest */
 }
 .modal-block-row {
   display: flex;

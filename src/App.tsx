@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import "./App.css";
 import * as api from "./api";
 import type { BannerPermission, ChangelogEntry } from "./api";
-import type { Config, ListStatus, Service, ServiceDelta, ServiceDraft, Snapshot } from "./types";
+import type { Config, ListStatus, Service, ServiceDelta, ServiceDraft, Snapshot, StatusIcon } from "./types";
 import { StatusHero } from "./components/StatusHero";
 import { HeroMenu } from "./components/HeroMenu";
 import { Icon } from "./components/Icon";
@@ -151,7 +151,7 @@ function SortableListItem({
   );
 }
 
-function App() {
+function App({ statusIcon = "pulse" }: { statusIcon?: StatusIcon }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [config, setConfigState] = useState<Config | null>(null);
   const [modal, setModalState] = useState<ModalState>(null);
@@ -806,7 +806,7 @@ function App() {
         snapshot={snapshot}
         outageAt={outageAt}
         now={now}
-        icon={config?.status_icon ?? "pulse"}
+        icon={config?.status_icon ?? statusIcon}
         onRefresh={api.refreshNow}
         menu={
           <HeroMenu

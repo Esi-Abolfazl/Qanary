@@ -3,7 +3,7 @@ import type { Severity, Snapshot, StatusIcon } from "../types";
 import type { UpdatePhase } from "../App";
 import { Canary } from "./Canary";
 import { Icon } from "./Icon";
-import { joinNames, unreachableText, type Text } from "../utils/outageText";
+import { joinNames, plain, unreachableText, type Text } from "../utils/outageText";
 import { isFailing, isSettled, isUnreachable } from "../utils/status";
 import { checkedText } from "../utils/time";
 import { OrbIcon, OrbRefresh, type Mood } from "./orbIcons";
@@ -37,7 +37,7 @@ function heroCopy(snapshot: Snapshot | null, outageAt: number): { head: string; 
   const failing = unreachable.length;
   if (failing > 0) {
     const verb = failing === 1 ? "isn’t" : "aren’t";
-    // Long names would grow the hero and push the lists down; the rows name them anyway.
+    // Long names would be cut; the rows name them anyway.
     const short = failing <= 2 && unreachable.reduce((n, s) => n + s.label.length, 0) <= 40;
     return {
       head: "Some problems",
@@ -73,6 +73,9 @@ function shortIp(ip: string): string {
     return ip;
   }
 }
+
+/** The longest IPv4 address. Anything longer can take a second line in the chip. */
+const IPV4_MAX = 15;
 
 /** The status orb — status badge + refresh button in one.
  *  The mood is drawn in the user's chosen style (Rings or Pulse); hover swaps it for a
@@ -192,6 +195,9 @@ export function StatusHero({
   const overall: Severity = snapshot?.overall ?? "green";
   const cutOff = snapshot?.cut_off ?? false;
   const wan = snapshot?.wan ?? null;
+  const ip = wan ? shortIp(wan.ip) : "";
+  // Offline there is nothing to download, and its room goes to "Last IP".
+  const updateStep = cutOff ? null : updatePhase;
   // A one-off re-check marks its row Checking inside a settled snapshot. The sentence keeps
   // describing the last measurement meanwhile, or it would flash "Everything's reachable".
   const measuredRef = useRef<Snapshot | null>(null);
@@ -204,19 +210,6 @@ export function StatusHero({
   const busy = snapshot === null || !snapshot.settled;
   const mood = moodOf(snapshot, overall, busy, cutOff);
   const heroRef = useRef<HTMLElement>(null);
-
-  // A round's one-line "Checking…" must not pull the lists up: hold the sentence's last height.
-  const subRef = useRef<HTMLDivElement>(null);
-  const settledHeight = useRef(0);
-  useLayoutEffect(() => {
-    const el = subRef.current;
-    if (!el) return;
-    if (busy) el.style.minHeight = `${settledHeight.current}px`;
-    else {
-      el.style.minHeight = "";
-      settledHeight.current = el.offsetHeight;
-    }
-  });
 
   return (
     <header ref={heroRef} className={`hero hero-${mood}`} data-icon={icon}>
@@ -232,19 +225,21 @@ export function StatusHero({
 
       <div className="hero-main">
         <div className="hero-copy">
-          <div role="status">
-            <div className="hero-headline">{copy.head}</div>
-            <div className="hero-sub" ref={subRef}>
-              {copy.sub.map((p, i) => (typeof p === "string" ? p : <bdi key={i}>{p.name}</bdi>))}
+          <div className={`hero-text${snapshot?.via_proxy ? " hero-text-proxy" : ""}`}>
+            <div role="status">
+              <div className="hero-headline">{copy.head}</div>
+              <div className="hero-sub hero-sentence" title={plain(copy.sub)}>
+                {copy.sub.map((p, i) => (typeof p === "string" ? p : <bdi key={i}>{p.name}</bdi>))}
+              </div>
             </div>
+            {snapshot?.via_proxy && (
+              <div className="hero-sub">Checks go through the system proxy.</div>
+            )}
           </div>
-          {snapshot?.via_proxy && (
-            <div className="hero-sub">Checks go through the system proxy.</div>
-          )}
 
           <div className="hero-footer">
             <div
-              className="wan"
+              className={`wan${ip.length > IPV4_MAX ? " wan-long" : ""}`}
               title={
                 wan
                   ? `${cutOff ? "Last IP: " : ""}${wan.ip}\n${wan.country_code ? `${wan.country_name} (${wan.country_code})` : "Country unknown"}. ${checkedText(wan.checked_at, now)}.`
@@ -253,15 +248,13 @@ export function StatusHero({
             >
               {wan ? (
                 <>
-                  {cutOff && (
-                    <span className={`wan-last${wan.ip.includes(":") ? " wan-last-v6" : ""}`}>Last IP</span>
-                  )}
+                  {cutOff && <span className="wan-last">Last IP</span>}
                   <span className="flag">{wan.flag_emoji || "🏳️"}</span>
                   <span className="wan-cc">{wan.country_code || "??"}</span>
                   <i className="wan-sep" aria-hidden="true" />
                   <span className="wan-ip">
                     {/* Too long for one line, it breaks after a colon. */}
-                    {shortIp(wan.ip)
+                    {ip
                       .split(/(?<=:)/)
                       .map((part, i) => (
                         <Fragment key={i}>
@@ -276,7 +269,7 @@ export function StatusHero({
               )}
             </div>
 
-            {updatePhase === "available" && (
+            {updateStep === "available" && (
               <button
                 className="update-btn"
                 data-phase="available"
@@ -288,7 +281,7 @@ export function StatusHero({
                 <span className="update-btn-text">Update</span>
               </button>
             )}
-            {updatePhase === "downloading" && (
+            {updateStep === "downloading" && (
               <button
                 className="update-btn"
                 data-phase="downloading"
@@ -299,7 +292,7 @@ export function StatusHero({
                 <span className="update-btn-text">{downloadProgress}%</span>
               </button>
             )}
-            {updatePhase === "ready" && (
+            {updateStep === "ready" && (
               <button
                 className="update-btn"
                 data-phase="ready"

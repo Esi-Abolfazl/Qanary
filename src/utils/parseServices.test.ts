@@ -79,7 +79,7 @@ describe("parseEndpoints / endpointsToText", () => {
       { host: "api.com", port: 8080 },
     ]);
     const text = endpointsToText(stored);
-    expect(text).toBe("google.com, *.cursor.sh, api.com:8080");
+    expect(text).toBe("google.com\n*.cursor.sh\napi.com:8080");
     expect(parseEndpoints(text)).toEqual({
       endpoints: [{ host: "google.com" }, { host: "*.cursor.sh" }, { host: "api.com", port: 8080 }],
       invalid: [],
@@ -95,7 +95,7 @@ describe("parseEndpoints / endpointsToText", () => {
   });
 
   it("reports the endpoints it can't read", () => {
-    expect(parseEndpoints("a.com, [::1], b.com:0")).toEqual({
+    expect(parseEndpoints("a.com, [::1]\nb.com:0")).toEqual({
       endpoints: [{ host: "a.com" }],
       invalid: ["[::1]", "b.com:0"],
     });

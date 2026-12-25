@@ -44,7 +44,7 @@ export function ServiceModal({
   const hostsId = useId();
   const errId = useId();
   const hintId = useId();
-  const fieldRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     setLabel(initial?.label ?? "");
@@ -122,14 +122,15 @@ export function ServiceModal({
       <p className="modal-hint" id={hintId}>
         {mode === "add"
           ? "One service per line. Separate its hosts with commas. The name is optional."
-          : "Separate hosts with commas. Add :port for anything other than 443."}
+          : "One host per line. Add :port for anything other than 443."}
       </p>
     </>
   );
 
   return (
-    <Dialog title={title} busy={busy} onClose={onClose}>
+    <Dialog title={title} className="modal-service" busy={busy} onClose={onClose}>
       <form onSubmit={handleSubmit} className="modal-form">
+        <div className="modal-fields">
         {mode === "add" ? (
           <>
             <div className="modal-row">
@@ -163,12 +164,13 @@ export function ServiceModal({
             </div>
             <label className="modal-field-label" htmlFor={hostsId}>Hosts</label>
             <div className="modal-row">
-              <input
+              <textarea
                 id={hostsId}
-                className="modal-name-input"
-                placeholder="host1.com, host2.com:8080"
+                className="modal-textarea modal-hosts"
+                placeholder={"host1.com\nhost2.com:8080"}
                 value={hosts}
                 onChange={(e) => { setHosts(e.target.value); clearError(); }}
+                rows={Math.min(6, Math.max(2, hosts.split("\n").length))}
                 disabled={busy}
                 data-autofocus
                 {...fieldProps}
@@ -213,6 +215,7 @@ export function ServiceModal({
             Settings › Block check.
           </p>
         )}
+        </div>
         {error && <p className="modal-error" role="alert">{error}</p>}
         <div className="modal-actions">
           <button type="button" className="modal-cancel" onClick={onClose} disabled={busy}>

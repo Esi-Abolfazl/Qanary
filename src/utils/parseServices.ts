@@ -5,13 +5,13 @@ import type { Endpoint, EndpointDraft, ServiceDraft } from "../types";
 const COMMA = /[,،]/;
 
 /**
- * Parse a comma-separated endpoints field ("host1, host2:8080"). Entries that can't be read are
+ * Parse the hosts field, one per line or separated by commas ("host1, host2:8080"). Entries that can't be read are
  * returned in `invalid` (verbatim) instead of being dropped, so the modal can name them.
  */
 export function parseEndpoints(text: string): { endpoints: EndpointDraft[]; invalid: string[] } {
   const endpoints: EndpointDraft[] = [];
   const invalid: string[] = [];
-  for (const raw of text.split(COMMA).map((h) => h.trim()).filter(Boolean)) {
+  for (const raw of text.split(/[,،\n]/).map((h) => h.trim()).filter(Boolean)) {
     const ep = splitHostPort(raw);
     if (ep) endpoints.push(ep);
     else invalid.push(raw);
@@ -19,9 +19,9 @@ export function parseEndpoints(text: string): { endpoints: EndpointDraft[]; inva
   return { endpoints, invalid };
 }
 
-/** Inverse of `parseEndpoints` for pre-filling the edit modal. Port omitted when 443. */
+/** Inverse of `parseEndpoints` for pre-filling the edit modal, one per line. Port omitted when 443. */
 export function endpointsToText(endpoints: Endpoint[]): string {
-  return endpoints.map((e) => (e.port === 443 ? e.host : `${e.host}:${e.port}`)).join(", ");
+  return endpoints.map((e) => (e.port === 443 ? e.host : `${e.host}:${e.port}`)).join("\n");
 }
 
 /**
