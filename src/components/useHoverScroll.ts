@@ -15,7 +15,7 @@ export function useHoverScroll<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   const raf = useRef(0);
   const finish = useRef(0);
-  /** How far the text run is currently shifted left, in px. */
+  /** How far the text run is currently shifted toward its end, in px. */
   const shift = useRef(0);
 
   const stop = useCallback(() => {
@@ -25,7 +25,9 @@ export function useHoverScroll<T extends HTMLElement>() {
 
   const place = (run: HTMLElement, x: number) => {
     shift.current = x;
-    run.style.transform = `translate3d(${-x}px, 0, 0)`;
+    // A right-to-left name is cut at its left end, so it glides the other way.
+    const rtl = getComputedStyle(run).direction === "rtl";
+    run.style.transform = `translate3d(${rtl ? x : -x}px, 0, 0)`;
   };
 
   /** Ease the text run's shift to `to` over `ms`. A timer lands it exactly even if frames are skipped. */

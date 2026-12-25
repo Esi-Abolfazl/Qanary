@@ -3,15 +3,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Mock notify to prevent Tauri plugin-notification from loading
 vi.mock("./notify", () => ({ notify: vi.fn().mockResolvedValue(undefined) }));
 
-import {
-  buildMessage,
-  effectiveDir,
-  fireAlert,
-  fireBatch,
-  fireCutOffAlert,
-  reconcilePending,
-} from "./alerts";
-import type { Config } from "../types";
+import { buildMessage, effectiveDir, fireBatch, observe, type Told } from "./alerts";
+import type { Config, ListStatus, ServiceState, Snapshot } from "../types";
 import { notify } from "./notify";
 
 const mockNotify = vi.mocked(notify);
@@ -29,9 +22,13 @@ const baseConfig: Config = {
   up_sound: false,
   blocked_notify: true,
   blocked_sound: false,
+  country_notify: false,
+  country_sound: false,
   notify_volume: 100,
   hide_dock: false,
   check_blocks: false,
+  use_system_proxy: true,
+  site_icons: true,
   status_icon: "rings",
   tray_filled: false,
   tray_shape: "same",
@@ -42,11 +39,9 @@ const baseConfig: Config = {
 /**
  * jsdom has no `Audio`. Stub it with a recorder so tests can assert both *whether* a sound was
  * constructed (volume 0 must construct none) and at what `.volume` it played.
- * Returns the list of constructed instances plus the shared `play` spy.
  */
 function stubAudio() {
   const instances: { src: string; volume: number }[] = [];
-  const play = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal(
     "Audio",
     class {
@@ -55,12 +50,60 @@ function stubAudio() {
         instances.push(this as unknown as { src: string; volume: number });
       }
       play() {
-        return play();
+        return Promise.resolve();
       }
     },
   );
-  return { instances, play };
+  return instances;
 }
+
+/** A list with one single-host service per state, named `name`, with `name` as its id. */
+function list(name: string, states: ServiceState[], critical = true): ListStatus {
+  return {
+    id: name,
+    name,
+    icon: "",
+    services: states.map((state, i) => ({
+      id: `${name}-${i}`,
+      label: `${name} ${i}`,
+      state,
+      endpoints: [
+        { id: `${name}-${i}`, host: "h", port: 443, state, latency_ms: null, reason: null, checked_at: null },
+      ],
+    })),
+    // As the backend rolls it up: TCP-only never keeps a list up (ADR-0048).
+    all_down:
+      states.some((s) => s === "down" || s === "blocked") && !states.includes("up"),
+    collapsed: false,
+    critical,
+  };
+}
+
+const snap = (lists: ListStatus[], more: Partial<Snapshot> = {}): Snapshot => ({
+  lists, overall: "green", wan: null, cut_off: false, settled: true, via_proxy: false, ...more,
+});
+
+const configFor = (s: Snapshot, more: Partial<Config> = {}): Config => ({
+  ...baseConfig,
+  lists: s.lists.map((l) => ({ ...l, services: [] })),
+  ...more,
+});
+
+const NONE: ReadonlySet<string> = new Set();
+
+/** Tell the user about `next`, starting from `told` or from having seen `prev`. */
+function settle(prev: Snapshot | Told, next: Snapshot, config: Partial<Config> = {}): Told {
+  const before = "wan" in prev ? observe(null, prev) : prev;
+  return fireBatch(observe(before, next), next, NONE, configFor(next, config)).told;
+}
+
+/** A user-given name as a notification carries it: direction-isolated. */
+const n = (name: string) => `\u2068${name}\u2069`;
+
+beforeEach(() => {
+  mockNotify.mockClear();
+  stubAudio();
+});
 
 describe("effectiveDir", () => {
   it("keeps blocked when blocked_notify is on", () => {
@@ -106,361 +149,145 @@ describe("effectiveDir", () => {
 });
 
 describe("buildMessage", () => {
-  describe("down direction", () => {
-    it("single list down", () => {
-      expect(buildMessage("down", ["Internet"], false)).toEqual({
-        title: "Outage",
-        body: "Internet is down.",
-      });
-    });
+  const down = (name: string) => list(name, ["down"]);
+  const iran = list("Iran", ["up", "up"], false);
 
-    it("two lists down", () => {
-      expect(buildMessage("down", ["A", "B"], false)).toEqual({
-        title: "Outage",
-        body: "A and B are down.",
-      });
-    });
-
-    it("three lists down joined with comma", () => {
-      expect(buildMessage("down", ["A", "B", "C"], false)).toEqual({
-        title: "Outage",
-        body: "A, B and C are down.",
-      });
-    });
-
-    it("isAll=true → total outage message", () => {
-      expect(buildMessage("down", ["A"], true)).toEqual({
-        title: "Total outage",
-        body: "All critical lists are down.",
-      });
+  it("an outage names the list and what still works", () => {
+    expect(buildMessage("down", ["Global"], [down("Global"), iran])).toEqual({
+      title: "Outage",
+      body: `${n("Global")} is unreachable. ${n("Iran")} still works.`,
     });
   });
 
-  describe("up direction", () => {
-    it("single list recovered", () => {
-      expect(buildMessage("up", ["Internet"], false)).toEqual({
-        title: "Recovered",
-        body: "Internet is back.",
-      });
-    });
-
-    it("two lists recovered", () => {
-      expect(buildMessage("up", ["A", "B"], false)).toEqual({
-        title: "Recovered",
-        body: "A and B are back.",
-      });
-    });
-
-    it("isAll=true → all critical recovered", () => {
-      expect(buildMessage("up", ["A"], true)).toEqual({
-        title: "Recovered",
-        body: "All critical lists are back.",
-      });
-    });
-  });
-});
-
-describe("fireAlert", () => {
-  beforeEach(() => {
-    mockNotify.mockClear();
-    stubAudio();
-  });
-
-  it("empty names → no notification", () => {
-    fireAlert("down", [], false, baseConfig);
-    expect(mockNotify).not.toHaveBeenCalled();
-  });
-
-  it("fires notify when down_notify=true", () => {
-    fireAlert("down", ["Internet"], false, baseConfig);
-    expect(mockNotify).toHaveBeenCalledWith("Outage", "Internet is down.");
-  });
-
-  it("no notify when down_notify=false", () => {
-    fireAlert("down", ["Internet"], false, { ...baseConfig, down_notify: false });
-    expect(mockNotify).not.toHaveBeenCalled();
-  });
-
-  it("null config → no notification (graceful)", () => {
-    fireAlert("down", ["Internet"], false, null);
-    expect(mockNotify).not.toHaveBeenCalled();
-  });
-});
-
-describe("buildMessage (blocked direction)", () => {
-  it("single list blocked", () => {
-    expect(buildMessage("blocked", ["Iran"], false)).toEqual({
-      title: "Blocked",
-      body: "Iran appears blocked.",
-    });
-  });
-
-  it("multiple lists blocked uses plural form", () => {
-    expect(buildMessage("blocked", ["A", "B"], false)).toEqual({
-      title: "Blocked",
-      body: "A and B appear blocked.",
-    });
-  });
-});
-
-describe("fireCutOffAlert", () => {
-  beforeEach(() => {
-    mockNotify.mockClear();
-    stubAudio();
-  });
-
-  it("fires the fixed offline copy when down_notify=true", () => {
-    fireCutOffAlert(baseConfig);
-    expect(mockNotify).toHaveBeenCalledWith(
-      "You're offline",
-      "Can't reach anything — check your connection.",
+  it("joins two names, and counts from three on", () => {
+    expect(buildMessage("down", ["A", "B"], [iran]).body).toContain(`${n("A")} and ${n("B")} are unreachable.`);
+    expect(buildMessage("down", ["A", "B", "C", "D"], [iran]).body).toContain(
+      `${n("A")}, ${n("B")} and 2 more are unreachable.`,
     );
   });
 
-  it("no notify when down_notify=false", () => {
-    fireCutOffAlert({ ...baseConfig, down_notify: false });
-    expect(mockNotify).not.toHaveBeenCalled();
+  it("Total outage only when no list has a working host", () => {
+    expect(buildMessage("down", ["Global"], [down("Global"), list("Iran", ["blocked"], false)])).toEqual({
+      title: "Total outage",
+      body: "None of your lists are working.",
+    });
   });
 
-  it("null config → no notification (graceful)", () => {
-    fireCutOffAlert(null);
-    expect(mockNotify).not.toHaveBeenCalled();
+  it("recovery names the lists, or all of them when there are several critical ones", () => {
+    const [a, b] = [list("A", ["up"]), list("B", ["up"])];
+    expect(buildMessage("up", ["A"], [a]).body).toBe(`${n("A")} is back.`);
+    expect(buildMessage("up", ["A"], [a, down("B")]).body).toBe(`${n("A")} is back.`);
+    expect(buildMessage("up", ["A"], [a, b]).body).toBe("All critical lists are back.");
   });
 
-  it("plays the down sound when down_sound=true, silent when false", () => {
-    const { play } = stubAudio();
-
-    fireCutOffAlert({ ...baseConfig, down_sound: false });
-    expect(play).not.toHaveBeenCalled();
-
-    fireCutOffAlert({ ...baseConfig, down_sound: true });
-    expect(play).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("fireAlert (blocked direction)", () => {
-  beforeEach(() => {
-    mockNotify.mockClear();
-    stubAudio();
-  });
-
-  it("fires notify when blocked_notify=true", () => {
-    fireAlert("blocked", ["Iran"], false, baseConfig);
-    expect(mockNotify).toHaveBeenCalledWith("Blocked", "Iran appears blocked.");
-  });
-
-  it("no notify when blocked_notify=false", () => {
-    fireAlert("blocked", ["Iran"], false, { ...baseConfig, blocked_notify: false });
-    expect(mockNotify).not.toHaveBeenCalled();
-  });
-
-  it("empty names → no notification", () => {
-    fireAlert("blocked", [], false, baseConfig);
-    expect(mockNotify).not.toHaveBeenCalled();
-  });
-
-  it("plays sound when blocked_sound=true, silent when false", () => {
-    const { play } = stubAudio();
-
-    fireAlert("blocked", ["Iran"], false, { ...baseConfig, blocked_sound: false });
-    expect(play).not.toHaveBeenCalled();
-
-    fireAlert("blocked", ["Iran"], false, { ...baseConfig, blocked_sound: true });
-    expect(play).toHaveBeenCalledTimes(1);
+  it("blocked names each list", () => {
+    expect(buildMessage("blocked", ["Global"], [list("Global", ["blocked"]), iran])).toEqual({
+      title: "Blocked",
+      body: `${n("Global")} looks blocked. ${n("Iran")} still works.`,
+    });
   });
 });
 
 // fireBatch owns the whole alert-precedence rule (cut-off > blocked > outage) for one settled
 // Alert batch, so this block is the matrix that pins it (ADR-0027).
 describe("fireBatch (alert precedence)", () => {
-  const OFFLINE = ["You're offline", "Can't reach anything — check your connection."] as const;
-  /** Audible cut-off channel: both down flags on, so notification *and* sound are countable. */
-  const audible: Config = { ...baseConfig, down_notify: true, down_sound: true };
-  const ctx = { cutOff: false, cutOffEdge: false, allDown: false, allUp: false };
+  const OFFLINE = ["You're offline", "Can't reach anything. Check your connection."] as const;
+  const up = snap([list("Global", ["up", "up"])]);
+  const down = snap([list("Global", ["down", "down"])]);
+  const blocked = snap([list("Global", ["blocked", "blocked"])]);
+  const offline = { ...down, cut_off: true };
+  const audible = { down_notify: true, down_sound: true };
 
-  beforeEach(() => {
-    mockNotify.mockClear();
-  });
-
-  it("cut-off edge + a down entry → only the offline alert, and exactly one sound", () => {
-    const { instances, play } = stubAudio();
-
-    const { suppressed } = fireBatch(
-      [{ name: "Intranet", dir: "down" }],
-      { ...ctx, cutOff: true, cutOffEdge: true, allDown: true },
-      audible,
-    );
-
+  it("cut-off with a list down → only the offline alert, and exactly one sound", () => {
+    const sounds = stubAudio();
+    settle(up, offline, audible);
     // The reported bug: this used to be two notifications and two sounds.
     expect(mockNotify).toHaveBeenCalledTimes(1);
     expect(mockNotify).toHaveBeenCalledWith(...OFFLINE);
-    expect(instances).toHaveLength(1);
-    expect(play).toHaveBeenCalledTimes(1);
-    expect(suppressed).toBe(true);
+    expect(sounds).toHaveLength(1);
   });
 
-  it("sticky cut-off (holds, no new edge) stays silent even with a fresh outage entry", () => {
-    const { play } = stubAudio();
-
-    const { suppressed } = fireBatch(
-      [{ name: "Intranet", dir: "down" }],
-      { ...ctx, cutOff: true, cutOffEdge: false, allDown: true },
-      audible,
-    );
-
-    expect(mockNotify).not.toHaveBeenCalled();
-    expect(play).not.toHaveBeenCalled();
-    // Suppressed, so the caller keeps it pending for when cut-off clears.
-    expect(suppressed).toBe(true);
-  });
-
-  it("a cut-off edge that resolved by settle time alerts the list edges, not offline", () => {
-    fireBatch(
-      [{ name: "Intranet", dir: "down" }],
-      { ...ctx, cutOff: false, cutOffEdge: true },
-      audible,
-    );
-
+  it("an announced cut-off stays silent; what it covered is told once it clears", () => {
+    const told = settle(settle(up, offline), offline);
     expect(mockNotify).toHaveBeenCalledTimes(1);
-    expect(mockNotify).toHaveBeenCalledWith("Outage", "Intranet is down.");
+
+    const after = settle(told, down);
+    expect(mockNotify).toHaveBeenLastCalledWith("Total outage", expect.any(String));
+    settle(after, down);
+    expect(mockNotify).toHaveBeenCalledTimes(2);
+
+    // Or its recovery, when the list came back with the network.
+    settle(told, up);
+    expect(mockNotify).toHaveBeenLastCalledWith("Recovered", `${n("Global")} is back.`);
   });
 
   it("a muted cut-off channel never swallows an opted-in blocked alert", () => {
-    fireBatch([{ name: "Iran", dir: "blocked" }], { ...ctx, cutOff: true, cutOffEdge: true }, {
-      ...baseConfig,
-      down_notify: false,
-      down_sound: false,
-      blocked_notify: true,
+    settle(up, { ...blocked, cut_off: true }, { down_notify: false, down_sound: false });
+    // Same rule one level up: a sound at volume 0 is muted too (ADR-0028).
+    settle(up, { ...blocked, cut_off: true }, {
+      down_notify: false, down_sound: true, notify_volume: 0,
     });
+    expect(mockNotify.mock.calls.map(([title]) => title)).toEqual(["Blocked", "Blocked"]);
+  });
 
+  it("already blocked does not fire again, not even by way of down", () => {
+    let told = settle(up, blocked);
+    for (const s of [down, blocked, down, blocked]) told = settle(told, s);
+    expect(mockNotify.mock.calls.map(([title]) => title)).toEqual(["Blocked"]);
+    // With both blocked switches off it reads as one plain outage.
+    mockNotify.mockClear();
+    const off = { blocked_notify: false };
+    told = settle(up, down, off);
+    for (const s of [blocked, down, blocked]) told = settle(told, s, off);
     expect(mockNotify).toHaveBeenCalledTimes(1);
-    expect(mockNotify).toHaveBeenCalledWith("Blocked", "Iran appears blocked.");
   });
 
-  // Same rule one level up: a cut-off channel whose only opt-in is a muted sound cannot
-  // outrank a blocked alert the user did opt into (ADR-0028).
-  it("a cut-off channel muted by volume 0 never swallows an opted-in blocked alert", () => {
-    fireBatch([{ name: "Iran", dir: "blocked" }], { ...ctx, cutOff: true, cutOffEdge: true }, {
-      ...baseConfig,
-      down_notify: false,
-      down_sound: true,
-      notify_volume: 0,
-      blocked_notify: true,
-    });
-
-    expect(mockNotify).toHaveBeenCalledTimes(1);
-    expect(mockNotify).toHaveBeenCalledWith("Blocked", "Iran appears blocked.");
+  it("down, then fully blocked: the more specific news is told too (ADR-0023)", () => {
+    settle(settle(up, down), blocked);
+    expect(mockNotify.mock.calls.map(([title]) => title)).toEqual(["Total outage", "Blocked"]);
   });
 
-  it("no cut-off → down / up / blocked fire as before, nothing suppressed", () => {
-    const { suppressed } = fireBatch(
-      [
-        { name: "Intranet", dir: "down" },
-        { name: "Internet", dir: "up" },
-        { name: "Iran", dir: "blocked" },
-      ],
-      ctx,
-      baseConfig,
-    );
-
-    expect(mockNotify).toHaveBeenCalledWith("Outage", "Intranet is down.");
-    expect(mockNotify).toHaveBeenCalledWith("Recovered", "Internet is back.");
-    expect(mockNotify).toHaveBeenCalledWith("Blocked", "Iran appears blocked.");
-    expect(suppressed).toBe(false);
+  it("only a fully blocked list is Blocked: a down host makes it an outage, TCP-only doesn't count", () => {
+    settle(up, snap([list("Global", ["blocked", "down"])]));
+    settle(up, snap([list("Global", ["blocked", "reachable"])]));
+    expect(mockNotify.mock.calls.map(([title]) => title)).toEqual(["Total outage", "Blocked"]);
   });
 
-  it("isAll flags reach the copy (total outage / full recovery)", () => {
-    fireBatch([{ name: "Intranet", dir: "down" }], { ...ctx, allDown: true }, baseConfig);
-    expect(mockNotify).toHaveBeenCalledWith("Total outage", "All critical lists are down.");
+  it("first reading, non-critical, emptied and deleted lists never alert", () => {
+    settle(down, down);
+    settle(snap([list("Iran", ["up"], false)]), snap([list("Iran", ["down"], false)]));
+    settle(down, snap([list("Global", [])]));
+    const told = observe(observe(null, up), down);
+    fireBatch(told, down, NONE, { ...baseConfig, lists: [] });
+    expect(mockNotify).not.toHaveBeenCalled();
   });
 
-  it("an empty batch under cut-off reports nothing to retain", () => {
-    const { suppressed } = fireBatch([], { ...ctx, cutOff: true, cutOffEdge: true }, audible);
-    expect(mockNotify).toHaveBeenCalledWith(...OFFLINE);
-    expect(suppressed).toBe(false);
+  it("uses the list's current name, not the snapshot's", () => {
+    const told = observe(observe(null, down), up);
+    const config = configFor(up);
+    config.lists[0].name = "Renamed";
+    fireBatch(told, up, NONE, config);
+    expect(mockNotify).toHaveBeenCalledWith("Recovered", `${n("Renamed")} is back.`);
   });
 });
 
 describe("notify_volume (the gain path)", () => {
-  beforeEach(() => {
-    mockNotify.mockClear();
+  const up = snap([list("Global", ["up"])]);
+  const down = snap([list("Global", ["down"])]);
+
+  it("volume 0 constructs no Audio at all, but the banner still shows", () => {
+    const sounds = stubAudio();
+    settle(up, down, { down_sound: true, notify_volume: 0 });
+    settle(up, { ...down, cut_off: true }, { down_sound: true, notify_volume: 0 });
+    expect(sounds).toHaveLength(0);
+    expect(mockNotify).toHaveBeenCalledTimes(2);
   });
 
-  it("volume 0 constructs no Audio at all, even with down_sound on", () => {
-    const { instances, play } = stubAudio();
-    fireAlert("down", ["Internet"], false, {
-      ...baseConfig,
-      down_sound: true,
-      notify_volume: 0,
-    });
-    expect(instances).toHaveLength(0);
-    expect(play).not.toHaveBeenCalled();
-  });
-
-  it("volume 50 plays at half amplitude (linear)", () => {
-    const { instances } = stubAudio();
-    fireAlert("down", ["Internet"], false, {
-      ...baseConfig,
-      down_sound: true,
-      notify_volume: 50,
-    });
-    expect(instances).toHaveLength(1);
-    expect(instances[0].volume).toBe(0.5);
-  });
-
-  it("volume 100 plays at full amplitude", () => {
-    const { instances } = stubAudio();
-    fireAlert("up", ["Internet"], false, {
-      ...baseConfig,
-      up_sound: true,
-      notify_volume: 100,
-    });
-    expect(instances[0].volume).toBe(1);
-  });
-
-  it("fireCutOffAlert obeys the same gate", () => {
-    const { instances, play } = stubAudio();
-    fireCutOffAlert({ ...baseConfig, down_sound: true, notify_volume: 0 });
-    expect(instances).toHaveLength(0);
-    expect(play).not.toHaveBeenCalled();
-
-    fireCutOffAlert({ ...baseConfig, down_sound: true, notify_volume: 25 });
-    expect(instances).toHaveLength(1);
-    expect(instances[0].volume).toBe(0.25);
-  });
-
-  it("still fires the notification at volume 0 — banner without audio", () => {
-    const { instances } = stubAudio();
-    fireAlert("down", ["Internet"], false, {
-      ...baseConfig,
-      down_notify: true,
-      down_sound: true,
-      notify_volume: 0,
-    });
-    expect(mockNotify).toHaveBeenCalledWith("Outage", "Internet is down.");
-    expect(instances).toHaveLength(0);
-  });
-});
-
-describe("reconcilePending", () => {
-  const list = (id: string, name: string, critical: boolean) => ({
-    id, name, icon: "", collapsed: false, critical, services: [],
-  });
-  const pending = new Map([
-    ["gone", { name: "Gone", dir: "down" as const }],
-    ["renamed", { name: "Old name", dir: "down" as const }],
-    ["demoted", { name: "Demoted", dir: "blocked" as const }],
-  ]);
-
-  it("drops deleted and non-critical lists, takes the current name", () => {
-    const out = reconcilePending(pending, [
-      list("renamed", "New name", true),
-      list("demoted", "Demoted", false),
-    ]);
-    expect([...out]).toEqual([["renamed", { name: "New name", dir: "down" }]]);
-  });
-
-  it("keeps everything while no config is loaded", () => {
-    expect(reconcilePending(pending, undefined)).toBe(pending);
+  it("the volume is a linear amplitude, for every alert", () => {
+    const sounds = stubAudio();
+    settle(up, down, { down_sound: true, notify_volume: 50 });
+    settle(down, up, { up_sound: true, notify_volume: 100 });
+    settle(up, { ...down, cut_off: true }, { down_sound: true, notify_volume: 25 });
+    expect(sounds.map((s) => s.volume)).toEqual([0.5, 1, 0.25]);
   });
 });

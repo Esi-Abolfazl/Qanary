@@ -1,5 +1,10 @@
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
+import { restartApp } from "./api";
+
+// A throttled link or a stalled tunnel keeps the connection open and sends nothing, so neither call
+// may wait forever. The download has no total limit: slow but moving is fine.
+const CHECK_TIMEOUT_MS = 30_000;
+const DOWNLOAD_STALL_MS = 60_000;
 
 export interface UpdateInfo {
   version: string;
@@ -15,7 +20,7 @@ let committed = false;
 /** Returns update info if a newer version is available, null otherwise. */
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
   try {
-    const update = await check();
+    const update = await check({ timeout: CHECK_TIMEOUT_MS });
     if (!update?.available) return null;
     if (!committed && pending?.version !== update.version) pending = update;
     return { version: update.version, body: update.body ?? null };
@@ -25,7 +30,7 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
   }
 }
 
-/** Downloads the update. Calls onProgress with 0-100. */
+/** Downloads the update. Calls onProgress with 0-100. Rejects when it fails or stops moving. */
 export async function downloadUpdate(
   onProgress: (pct: number) => void,
 ): Promise<void> {
@@ -33,8 +38,26 @@ export async function downloadUpdate(
   let total = 0;
   let received = 0;
   committed = true;
+  // The plugin can't cancel a download, so a stalled one is abandoned: whatever it still sends or
+  // resolves to is ignored.
+  let abandoned = false;
+  let stall: number | undefined;
+  let giveUp = () => {};
+  const stalled = new Promise<never>((_, reject) => {
+    giveUp = () => {
+      abandoned = true;
+      reject(new Error("The download stopped moving."));
+    };
+  });
+  const watch = () => {
+    window.clearTimeout(stall);
+    stall = window.setTimeout(giveUp, DOWNLOAD_STALL_MS);
+  };
+  watch();
   try {
-    await pending.download((event) => {
+    const download = pending.download((event) => {
+      if (abandoned) return;
+      watch();
       if (event.event === "Started") {
         total = event.data.contentLength ?? 0;
         onProgress(0);
@@ -45,9 +68,12 @@ export async function downloadUpdate(
         onProgress(100);
       }
     });
+    await Promise.race([download, stalled]);
   } catch (e) {
     committed = false; // nothing usable on disk — a newer release may replace it again
     throw e;
+  } finally {
+    window.clearTimeout(stall);
   }
 }
 
@@ -71,5 +97,5 @@ export async function installAndRelaunch(): Promise<void> {
   // Changelog is shown on next boot via take_new_changelog (version-change detection),
   // so nothing to persist here.
   if (installed !== pending) await installUpdate();
-  await relaunch();
+  await restartApp();
 }

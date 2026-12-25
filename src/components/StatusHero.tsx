@@ -3,44 +3,45 @@ import type { Severity, Snapshot, StatusIcon } from "../types";
 import type { UpdatePhase } from "../App";
 import { Canary } from "./Canary";
 import { Icon } from "./Icon";
+import { unreachableText, type Text } from "../utils/outageText";
+import { isFailing, isSettled, isUnreachable } from "../utils/status";
+import { checkedText } from "../utils/time";
 import { OrbIcon, OrbRefresh, type Mood } from "./orbIcons";
 
-// Calm vs urgent microcopy, keyed by Severity. One place so tone stays
+// Calm vs urgent microcopy, first match wins. One place so tone stays
 // consistent (and is easy to localize later).
-function severityCopy(
-  snapshot: Snapshot | null,
-  overall: Severity,
-  failingList: string | null,
-  cutOff: boolean,
-): { head: string; sub: string } {
-  // Nothing measured yet is not "All clear" (audit B07).
-  const services = snapshot?.lists.flatMap((l) => l.services) ?? null;
+function heroCopy(snapshot: Snapshot | null): { head: string; sub: Text } {
   if (snapshot?.lists.length === 0)
-    return { head: "Nothing to watch", sub: "Add a list to start monitoring." };
-  if (services?.length === 0)
-    return { head: "Nothing to watch", sub: "Add a service to start monitoring." };
-  if (!services || services.every((s) => s.state === "checking"))
-    return { head: "Checking…", sub: "Checking your services." };
-  if (cutOff)
+    return { head: "Nothing to watch", sub: ["Add a list to start monitoring."] };
+  const services = snapshot?.lists.flatMap((l) => l.services) ?? [];
+  if (snapshot && services.length === 0)
+    return { head: "Nothing to watch", sub: ["Add a service to start monitoring."] };
+  // Nothing measured yet, or a round in flight: its rollups are placeholders, not "All clear".
+  if (!snapshot?.settled) return { head: "Checking…", sub: ["Checking your services."] };
+  if (snapshot.cut_off)
+    return { head: "You're offline", sub: ["Can't reach anything. Check your connection."] };
+  if (snapshot.overall !== "green") {
+    // Critical lists first: they are what the alarm is about.
+    const down = snapshot.lists
+      .filter((l) => l.all_down)
+      .sort((a, b) => Number(b.critical) - Number(a.critical));
     return {
-      head: "You're offline",
-      sub: "Can't reach anything — check your connection.",
+      head: snapshot.overall === "red" ? "Something’s wrong" : "Heads up",
+      sub:
+        down.length > 0
+          ? unreachableText(down.map((l) => l.name), snapshot.lists)
+          : ["A list is unreachable."],
     };
-  if (overall === "green")
-    return { head: "All clear", sub: "Everything’s reachable." };
-  if (overall === "yellow")
+  }
+  const failing = services.filter(isUnreachable).length;
+  if (failing > 0)
     return {
-      head: "Heads up",
-      sub: failingList
-        ? `${failingList} is fully unreachable.`
-        : "A list is fully unreachable.",
+      head: "Some problems",
+      sub: [`${failing} of ${services.length} services ${failing === 1 ? "isn't" : "aren't"} reachable.`],
     };
-  return {
-    head: "Something’s wrong",
-    sub: failingList
-      ? `${failingList} is fully unreachable.`
-      : "Some services are unreachable.",
-  };
+  if (services.some((s) => s.endpoints.some((e) => isFailing(e.state))))
+    return { head: "Some problems", sub: ["Some hosts aren't reachable."] };
+  return { head: "All clear", sub: ["Everything’s reachable."] };
 }
 
 function moodOf(
@@ -125,6 +126,7 @@ function StatusOrb({
 
 export function StatusHero({
   snapshot,
+  now,
   icon,
   onRefresh,
   menu,
@@ -134,6 +136,7 @@ export function StatusHero({
   onInstall,
 }: {
   snapshot: Snapshot | null;
+  now: number;
   icon: StatusIcon;
   onRefresh: () => Promise<void>;
   menu: React.ReactNode;
@@ -145,8 +148,11 @@ export function StatusHero({
   const overall: Severity = snapshot?.overall ?? "green";
   const cutOff = snapshot?.cut_off ?? false;
   const wan = snapshot?.wan ?? null;
-  const failingList = snapshot?.lists.find((l) => l.all_down)?.name ?? null;
-  const copy = severityCopy(snapshot, overall, failingList, cutOff);
+  // A one-off re-check marks its row Checking inside a settled snapshot. The sentence keeps
+  // describing the last measurement meanwhile, or it would flash "Everything's reachable".
+  const measuredRef = useRef<Snapshot | null>(null);
+  if (snapshot && isSettled(snapshot)) measuredRef.current = snapshot;
+  const copy = heroCopy(snapshot?.settled ? (measuredRef.current ?? snapshot) : snapshot);
 
   // Gray + pulse while a round of probes is in flight (startup, refresh, a network change). That is
   // exactly an unsettled snapshot. Re-checking one site by clicking its name marks only that row
@@ -169,14 +175,23 @@ export function StatusHero({
 
       <div className="hero-main">
         <div className="hero-copy">
-          <div className="hero-headline">{copy.head}</div>
-          <div className="hero-sub">{copy.sub}</div>
+          <div role="status">
+            <div className="hero-headline">{copy.head}</div>
+            <div className="hero-sub">
+              {copy.sub.map((p, i) => (typeof p === "string" ? p : <bdi key={i}>{p.name}</bdi>))}
+            </div>
+          </div>
+          {snapshot?.via_proxy && (
+            <div className="hero-sub">Checks go through the system proxy.</div>
+          )}
 
           <div className="hero-footer">
             <div
               className="wan"
               title={
-                wan ? `${wan.country_name} (${wan.country_code})` : "WAN unknown"
+                wan
+                  ? `${wan.ip}\n${wan.country_code ? `${wan.country_name} (${wan.country_code})` : "Country unknown"}. ${checkedText(wan.checked_at, now)}.`
+                  : "Your IP isn't known yet."
               }
             >
               {wan ? (

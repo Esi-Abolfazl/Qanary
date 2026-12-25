@@ -3,7 +3,7 @@ import { mergeDelta } from "./mergeDelta";
 import type { ServiceDelta, ServiceStatus, Snapshot } from "../types";
 
 function svc(id: string, state: ServiceStatus["state"]): ServiceStatus {
-  return { id, label: id, state, endpoints: [{ id: `${id}-e`, host: "h", state, latency_ms: null }] };
+  return { id, label: id, state, endpoints: [{ id: `${id}-e`, host: "h", port: 443, state, latency_ms: null, reason: null, checked_at: null }] };
 }
 
 function snap(): Snapshot {
@@ -23,6 +23,7 @@ function snap(): Snapshot {
     wan: null,
     cut_off: false,
     settled: true,
+    via_proxy: false,
   };
 }
 

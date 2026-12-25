@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Dialog } from "./Dialog";
 
 export function ListModal({
   mode,
@@ -26,7 +27,10 @@ export function ListModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      setError("Enter a list name.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -40,54 +44,51 @@ export function ListModal({
   }
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3 className="modal-title">{mode === "add" ? "Add list" : "Edit list"}</h3>
-        <form onSubmit={handleSubmit} className="modal-form">
-          <div className="modal-row">
-            <input
-              className="modal-icon-input"
-              placeholder="🌐"
-              value={icon}
-              onChange={(e) => setIcon(e.target.value)}
-              maxLength={4}
-              aria-label="Icon"
-              disabled={busy}
-            />
-            <input
-              className="modal-name-input"
-              placeholder="List name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoFocus
-              aria-label="Name"
-              disabled={busy}
-            />
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={critical}
-            className="modal-critical"
-            onClick={() => setCritical((v) => !v)}
+    <Dialog title={mode === "add" ? "Add list" : "Edit list"} busy={busy} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="modal-form">
+        <div className="modal-row">
+          <input
+            className="modal-icon-input"
+            placeholder="🌐"
+            value={icon}
+            onChange={(e) => setIcon(e.target.value)}
+            maxLength={4}
+            aria-label="Icon"
             disabled={busy}
-            title="When on, this list going fully down raises a red alarm. When off, it only warns (yellow)."
-          >
-            <span className="modal-critical-label">
-              Critical
-              <small>All down turns the app red</small>
-            </span>
-            <span className="modal-switch" aria-hidden="true" />
+          />
+          <input
+            className="modal-name-input"
+            placeholder="List name"
+            value={name}
+            onChange={(e) => { setName(e.target.value); setError(""); }}
+            data-autofocus
+            aria-label="Name"
+            disabled={busy}
+          />
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={critical}
+          className="modal-critical"
+          onClick={() => setCritical((v) => !v)}
+          disabled={busy}
+          title="When on, this list going fully down raises a red alarm. When off, it only warns (yellow)."
+        >
+          <span className="modal-critical-label">
+            Critical
+            <small>All down turns the app red</small>
+          </span>
+          <span className="modal-switch" aria-hidden="true" />
+        </button>
+        {error && <p className="modal-error" role="alert">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="modal-cancel" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="modal-save" disabled={busy}>
+            {busy ? "Saving…" : "Save"}
           </button>
-          {error && <p className="modal-error">{error}</p>}
-          <div className="modal-actions">
-            <button type="button" className="modal-cancel" onClick={onClose} disabled={busy}>Cancel</button>
-            <button type="submit" className="modal-save" disabled={busy}>
-              {busy ? "Saving…" : "Save"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        </div>
+      </form>
+    </Dialog>
   );
 }

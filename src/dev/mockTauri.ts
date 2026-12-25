@@ -2,17 +2,27 @@
 // open http://localhost:1420/?mock (Work and "Empty" down), /?mock=ok (only the healthy lists: all
 // clear), /?mock=down (Iran, a normal list, down too), /?mock=critical (Global, a Critical list, down
 // too) or /?mock=offline (cut off: all down).
+// Add &proxy to any of them for the "through the system proxy" line.
 // main.tsx loads it only under `import.meta.env.DEV`, so it never reaches a release bundle.
 // The e2e suite uses this same shim: it sets `window.__MOCK__` with its own data, then opens /?mock.
 // Every invoke is recorded in `window.__INVOKED_CMDS__`; `window.__LISTENERS__` maps an event name
 // to its callback id, so a test can push an event the way the backend would.
-import type { Config, EndpointStatus, ListStatus, ServiceState, ServiceStatus, Snapshot } from "../types";
+import type { Config, EndpointStatus, FailReason, ListStatus, ServiceState, ServiceStatus, Snapshot } from "../types";
 
-const ep = (host: string, state: ServiceState, latency_ms: number | null = null): EndpointStatus => ({
+const ep = (
+  host: string,
+  state: ServiceState,
+  latency_ms: number | null = null,
+  reason: FailReason | null = state === "down" ? "timeout" : state === "blocked" ? "tls" : null,
+  port = 443,
+): EndpointStatus => ({
   id: host,
   host,
+  port,
   state,
   latency_ms,
+  reason,
+  checked_at: Date.now() - 20_000,
 });
 const svc = (label: string, endpoints: EndpointStatus[]): ServiceStatus => {
   const rank: ServiceState[] = ["down", "blocked", "checking", "reachable", "up"];
@@ -29,7 +39,7 @@ const list = (name: string, icon: string, critical: boolean, services: ServiceSt
   critical,
 });
 
-function scenario(kind: string): Snapshot {
+function scenario(kind: string, via_proxy: boolean): Snapshot {
   const offline = kind === "offline"; // nothing reachable at all: cut off
   const globalDown = kind === "critical" || offline;
   const iranDown = kind === "down" || offline;
@@ -52,7 +62,7 @@ function scenario(kind: string): Snapshot {
       ]),
     ]),
     // Always fully down (a Critical list), so every scenario but ok shows the red pulsing chip.
-    list("Work", "💼", true, [svc("GitHub", [ep("github.com", "down")])]),
+    list("Work", "💼", true, [svc("GitHub", [ep("github.com", "down", null, "dns")])]),
     list("Iran", "🇮🇷", false, [
       svc("Torob", [at("torob.ir", 1301, iranDown)]),
       svc("Divar", [at("divar.ir", 1606, iranDown)]),
@@ -61,8 +71,8 @@ function scenario(kind: string): Snapshot {
     ]),
     // Always fully down (a normal list), so every scenario but ok shows the plain All unreachable state.
     list("Empty", "", false, [
-      svc("Router", [ep("192.168.1.1", "down")]),
-      svc("NAS", [ep("nas.local", "down")]),
+      svc("Router", [ep("192.168.1.1", "down", null, "refused", 8443)]),
+      svc("NAS", [ep("nas.local", "down", null, "unreachable")]),
       svc("Printer", [ep("printer.local", "down")]),
     ]),
   ];
@@ -71,9 +81,10 @@ function scenario(kind: string): Snapshot {
     lists,
     // A Critical list fully down is red; any other list fully down is yellow (warn).
     overall: lists.some((l) => l.all_down && l.critical) ? "red" : lists.some((l) => l.all_down) ? "yellow" : "green",
-    wan: { ip: "185.203.116.15", country_code: "BG", country_name: "Bulgaria", flag_emoji: "🇧🇬" },
+    wan: { ip: "185.203.116.15", country_code: "BG", country_name: "Bulgaria", flag_emoji: "🇧🇬", checked_at: Date.now() - 180_000 },
     cut_off: offline,
     settled: true,
+    via_proxy,
   };
 }
 
@@ -90,9 +101,13 @@ const CONFIG: Config = {
   up_sound: false,
   blocked_notify: false,
   blocked_sound: false,
+  country_notify: true,
+  country_sound: false,
   notify_volume: 70,
   hide_dock: false,
   check_blocks: false,
+  use_system_proxy: true,
+  site_icons: true,
   status_icon: "pulse",
   tray_filled: true,
   tray_shape: "same",
@@ -109,10 +124,18 @@ type MockWindow = Window & {
 };
 
 const w = window as unknown as MockWindow;
+const query = new URLSearchParams(location.search);
 const { snap, cfg } = w.__MOCK__ ?? {
-  snap: scenario(new URLSearchParams(location.search).get("mock") ?? ""),
+  snap: scenario(query.get("mock") ?? "", query.has("proxy")),
   cfg: CONFIG,
 };
+// The same lists as the snapshot, as in the app: alerts and Settings read them from the config.
+if (!w.__MOCK__) {
+  cfg.lists = snap.lists.map((l) => ({
+    ...l,
+    services: l.services.map((s) => ({ ...s, enabled: true })),
+  }));
+}
 const callbacks = new Map<number, (data: unknown) => void>();
 let nextId = 1;
 
@@ -156,6 +179,11 @@ w.__TAURI_INTERNALS__ = {
       case "reset_config":
       case "import_config":
         return cfg;
+      case "take_new_changelog":
+      case "get_changelog":
+        return [];
+      case "plugin:autostart|is_enabled":
+        return false;
       default:
         return null;
     }

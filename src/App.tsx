@@ -1,24 +1,31 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import "./App.css";
 import * as api from "./api";
 import type { ChangelogEntry } from "./api";
-import type { Config, ListStatus, Service, ServiceDraft, Snapshot } from "./types";
+import type { Config, ListStatus, Service, ServiceDelta, ServiceDraft, Snapshot } from "./types";
 import { StatusHero } from "./components/StatusHero";
 import { HeroMenu } from "./components/HeroMenu";
 import { Icon } from "./components/Icon";
 import { ServiceList } from "./components/ServiceList";
+import type { RowInfo } from "./components/ServiceRow";
 import { Settings } from "./components/Settings";
 import { ListModal } from "./components/ListModal";
 import { ServiceModal } from "./components/ServiceModal";
 import { ChangelogModal } from "./components/ChangelogModal";
+import { DeleteListDialog } from "./components/DeleteListDialog";
+import { RecentChanges } from "./components/RecentChanges";
+import { useNow } from "./components/useNow";
 import { checkForUpdate, downloadUpdate, installAndRelaunch, installUpdate } from "./update";
 import { nextUpdatePhase } from "./utils/updateCheck";
-import { criticalTransitions, blockedTransitions } from "./utils/transitions";
-import { fireBatch, reconcilePending, type BatchEntry } from "./utils/alerts";
+import { fireBatch, observe, owedAlerts, type Told } from "./utils/alerts";
+import { record, type History } from "./utils/history";
+import { isSettled } from "./utils/status";
 import { mergeDelta } from "./utils/mergeDelta";
 import { LIST_EDGE_PX, LIST_GAP_PX, LIST_MAX_PX, columnCount, toColumns } from "./utils/listColumns";
 import {
   DndContext,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
@@ -26,11 +33,17 @@ import {
   type DraggableAttributes,
   type DraggableSyntheticListeners,
 } from "@dnd-kit/core";
-import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
 // Alert batch window — idle-debounced, not fixed. Because Status deltas arrive per-Service,
-// one probe round's edges land spread out, so the batch re-arms on every edge and only flushes
+// one probe round's changes land spread out, so the batch re-arms on every change and only flushes
 // once the round goes quiet. Quiet = `timeout_ms + 1s`. `timeout_ms` is only the TCP-connect
 // timeout (the HTTPS step has its own 5s), so a straggler can land later than this; that's
 // harmless because a round's snapshot only settles once its last probe lands, and unsettled
@@ -60,7 +73,8 @@ const WAKE_TICK_MS = 5_000;
 const WAKE_GAP_MS = 20_000;
 // After a wake the OS spends several seconds re-establishing wifi/DHCP/DNS/VPN. Probes in that
 // window fail honestly but describe the wake, not an outage the user had — so alerts are held
-// until the network proves itself (a settled snapshot with no cut-off) or this cap expires.
+// until the network proves itself (a round that began after the wake settles with no cut-off) or
+// this cap expires.
 // ponytail: fixed cap rather than a configurable one. Upgrade path: derive it from observed
 // post-wake recovery times only if real machines are shown to need longer.
 const WAKE_GRACE_MAX_MS = 20_000;
@@ -69,6 +83,7 @@ type ModalState =
   | null
   | { kind: "addList" }
   | { kind: "editList"; id: string; name: string; icon: string; critical: boolean }
+  | { kind: "deleteList"; list: ListStatus }
   | { kind: "addService"; listId: string; listName: string }
   | {
       kind: "editService";
@@ -77,23 +92,10 @@ type ModalState =
       listName: string;
       initial: Service;
     }
-  | { kind: "settings" };
+  | { kind: "settings" }
+  | { kind: "history" };
 
 export type UpdatePhase = "available" | "downloading" | "ready";
-
-/**
- * Is this snapshot a measurement, safe to diff for alerts? The backend's `settled` says no endpoint
- * is Checking — except that re-checking one service by hand marks just that row Checking and leaves
- * `settled` alone (so the rest of the app does not look like it is refreshing). A snapshot that still
- * has a Checking row is a placeholder for that row, not a result: diffing it would make the row's
- * own re-check look like a brand-new transition (e.g. an already-blocked list "becoming" blocked).
- */
-export function isSettled(s: Snapshot): boolean {
-  return (
-    s.settled &&
-    !s.lists.some((l) => l.services.some((sv) => sv.endpoints.some((e) => e.state === "checking")))
-  );
-}
 
 /** Edit order needs something to order. Asked by the hero menu and the native app menu. */
 export function canEditOrder(s: Snapshot | null): boolean {
@@ -151,7 +153,13 @@ function App() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
   // Changelog shown once after a self-update (auto) or on demand via Settings button.
-  const [changelog, setChangelog] = useState<ChangelogEntry[] | null>(null);
+  const [changelog, setChangelogState] = useState<ChangelogEntry[] | null>(null);
+  const changelogRef = useRef<ChangelogEntry[] | null>(null);
+  function setChangelog(entries: ChangelogEntry[] | null) {
+    changelogRef.current = entries;
+    setChangelogState(entries);
+  }
+  const now = useNow();
   // One inline message for anything the backend refused or couldn't save, plus the startup
   // "config was unusable and moved aside" warning. Dismissed by the user.
   const [notice, setNotice] = useState<string | null>(null);
@@ -161,18 +169,40 @@ function App() {
   // The ☰ drawer and the native ⇧⌘O share it: a second press ends ordering.
   const toggleEditOrder = () =>
     setReorderMode((on) => !on && canEditOrder(prevSnapshotRef.current));
-  // The last *settled* snapshot — the Transition baseline. Unsettled snapshots are displayed but
-  // never diffed and never become the baseline: their `all_down: false` means "not measured yet",
-  // not "recovered" (ADR-0029).
+  // The last *settled* snapshot: what alerts are compared against. Unsettled snapshots are
+  // displayed but never compared and never become the baseline: their `all_down: false` means
+  // "not measured yet", not "recovered" (ADR-0029).
   const baselineRef = useRef<Snapshot | null>(null);
 
   // The latest config for timer/event callbacks, written in the same call as the state — an effect
-  // would leave it stale until React commits, and a flush in that gap would reconcile pending
-  // alerts against the pre-delete config.
+  // would leave it stale until React commits, and a flush in that gap would compare against the
+  // pre-delete config.
   const configRef = useRef<Config | null>(null);
   function setConfig(c: Config) {
     configRef.current = c;
     setConfigState(c);
+    const ids = new Set(c.lists.flatMap((l) => l.services.map((s) => s.id)));
+    setArmed([...armedRef.current].filter((id) => ids.has(id))); // a deleted service can't come back
+  }
+
+  // Services the user asked about ("Tell me when it's back"). One shot each, in memory only.
+  const [armed, setArmedState] = useState<ReadonlySet<string>>(new Set());
+  const armedRef = useRef(armed);
+  function setArmed(ids: string[]) {
+    armedRef.current = new Set(ids);
+    setArmedState(armedRef.current);
+  }
+  function toggleArmed(id: string) {
+    const ids = [...armedRef.current];
+    setArmed(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+  }
+
+  // Recent changes and the "Down for 12 min" timers, fed the same settled snapshots as the alerts.
+  const [history, setHistoryState] = useState<History | null>(null);
+  const historyRef = useRef<History | null>(null);
+  function setHistory(h: History) {
+    historyRef.current = h;
+    setHistoryState(h);
   }
 
   // App is the only owner of update state (the hero button and Settings both render it), so two
@@ -192,22 +222,24 @@ function App() {
   // Timestamp of the last completed update check (ms). 0 = never checked.
   const lastCheckRef = useRef<number>(0);
 
-  // Batching: pending Transitions keyed by list id (latest edge wins), plus the open window
-  // timer. Flushed once the probe round settles, into a single alert (see fireBatch).
-  const pendingRef = useRef<Map<string, BatchEntry>>(new Map());
+  // Alerts compare what the user was last told with the last settled snapshot (see alerts.ts).
+  // null until the first settled round.
+  const toldRef = useRef<Told | null>(null);
+  // What the open batch would say, to tell a change from a repeat, and its flush timer.
+  const owedKeyRef = useRef("");
   const timerRef = useRef<number | null>(null);
-  // Cut-off crossed false→true somewhere inside the open batch. Cleared by the flush.
-  const cutOffEdgeRef = useRef(false);
   // When the open batch started (ms), for the ALERT_MAX_MS cap. null = no batch open.
   const batchStartRef = useRef<number | null>(null);
-  // Wall-clock time of the last edge that armed the batch. Read only to spot a batch that
+  // Wall-clock time of the last change that armed the batch. Read only to spot a batch that
   // outlived a process suspension — see armFlush.
-  const lastEdgeAtRef = useRef(0);
+  const lastArmedAtRef = useRef(0);
   // Wall-clock and monotonic time the process was last seen running (see detectWake).
   const lastTickRef = useRef({ wall: Date.now(), mono: performance.now() });
   // While non-null, the deadline (ms) of the open post-wake grace window: snapshots repaint but
   // are not diffed, and the baseline stays at the pre-sleep state.
   const wakeGraceUntilRef = useRef<number | null>(null);
+  // A round has started since the wake. Until then a settled snapshot is a pre-sleep reading.
+  const roundSinceWakeRef = useRef(false);
   const graceTimerRef = useRef<number | null>(null);
 
   /**
@@ -225,19 +257,19 @@ function App() {
     return true;
   }
 
-  // (Re-)arm the flush timer. Called on every edge-bearing snapshot, so each new edge pushes
+  // (Re-)arm the flush timer. Called whenever what is owed changes, so each change pushes
   // the flush out by another quiet period — up to the hard cap measured from batch start.
   function armFlush() {
     const now = Date.now();
     const quiet = (configRef.current?.timeout_ms ?? DEFAULT_TIMEOUT_MS) + ALERT_QUIET_PAD_MS;
-    // A live batch always flushes within `quiet` of its last edge, so a longer gap proves the
+    // A live batch always flushes within `quiet` of its last change, so a longer gap proves the
     // timer never ran — the webview was suspended (system sleep / App Nap). Its batch start is
     // now that whole suspension old on the wall clock, which drives ALERT_MAX_MS negative and
     // collapses the delay to 0ms. Treat it as a fresh batch instead.
-    if (batchStartRef.current !== null && now - lastEdgeAtRef.current > quiet) {
+    if (batchStartRef.current !== null && now - lastArmedAtRef.current > quiet) {
       batchStartRef.current = null;
     }
-    lastEdgeAtRef.current = now;
+    lastArmedAtRef.current = now;
     if (batchStartRef.current === null) batchStartRef.current = now;
     const elapsed = now - batchStartRef.current;
     const delay = Math.max(0, Math.min(quiet, ALERT_MAX_MS - elapsed));
@@ -245,113 +277,91 @@ function App() {
     timerRef.current = window.setTimeout(flushAlerts, delay);
   }
 
-  /**
-   * Close the post-wake grace window: one diff of the settled state the user is now looking at
-   * against the state they last saw, then flush anything an interrupted batch still owes.
-   *
-   * The second half matters on its own: an edge collected just before the sleep never reached
-   * the user, and `diffAgainstBaseline` has already advanced the baseline past it, so nothing
-   * else would ever announce it.
-   */
-  function endWakeGrace(s: Snapshot | null) {
-    wakeGraceUntilRef.current = null;
-    if (s && isSettled(s)) diffAgainstBaseline(s);
-    // A cut-off edge alone is owed too: it has no list id, so it never enters pendingRef (A10).
-    const owed = pendingRef.current.size > 0 || cutOffEdgeRef.current;
-    if (owed && timerRef.current === null) armFlush();
+  /** Open, extend or drop the alert batch to match what the user is owed right now. */
+  function scheduleAlerts() {
+    const base = baselineRef.current;
+    const owed =
+      toldRef.current && base && owedAlerts(toldRef.current, base, armedRef.current, configRef.current);
+    if (!owed) {
+      // Nothing to say, or no longer: a blip that ended inside its own batch.
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+      batchStartRef.current = null;
+      return;
+    }
+    const key = JSON.stringify(owed);
+    if (timerRef.current !== null && key === owedKeyRef.current) return;
+    owedKeyRef.current = key;
+    armFlush();
   }
 
   /**
-   * A wake was detected. Stop the timer the sleep froze — its delay is meaningless now — but
-   * keep the pending entries: what the user is owed is one diff of the settled post-wake state
-   * against the state they last saw, plus whatever the interrupted batch had already collected.
+   * Close the post-wake grace window with one comparison of the settled state the user is now
+   * looking at against what they were last told. That also pays out a batch the sleep interrupted:
+   * what it owed is still untold. If a round is in flight, its settling makes the comparison.
+   */
+  function endWakeGrace(s: Snapshot | null) {
+    wakeGraceUntilRef.current = null;
+    if (s && isSettled(s)) takeSettled(s);
+  }
+
+  /**
+   * A wake was detected. Stop the timer the sleep froze (its delay is meaningless now), hold the
+   * alerts, and start a round: without a network event nothing else would re-check for minutes, and
+   * last night's status would read as current.
    */
   function handleWake() {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = null;
     batchStartRef.current = null;
+    roundSinceWakeRef.current = false;
     const deadline = Date.now() + WAKE_GRACE_MAX_MS;
     wakeGraceUntilRef.current = deadline;
-    // The window must close even if no further snapshot arrives: a Service that settled to Down
-    // backs off to 120s (scheduler::BACKOFF_CEILING), which would otherwise hold a real
-    // "you're offline" for that long.
+    // The window must close even if no further snapshot arrives until the next probe interval.
     graceTimerRef.current = window.setTimeout(() => {
       // Superseded by a later wake, or already closed by a snapshot.
       if (wakeGraceUntilRef.current !== deadline) return;
       endWakeGrace(prevSnapshotRef.current);
     }, WAKE_GRACE_MAX_MS);
+    api.refreshNow().catch(() => {}); // the scheduled probes still run
   }
 
   function flushAlerts() {
     timerRef.current = null;
     // Fired first after a sleep: what it holds describes the sleep, not the user's present.
-    // handleWake keeps it pending; the grace window pays it out.
+    // Nothing is marked as told, so the end of the grace window pays it out if it still holds.
     if (detectWake()) return;
     batchStartRef.current = null;
-    pendingRef.current = reconcilePending(pendingRef.current, configRef.current?.lists);
-    const cutOffEdge = cutOffEdgeRef.current;
-    cutOffEdgeRef.current = false;
-
-    // "all" = every critical list is now in that direction (full outage / full recovery).
-    const crit = (baselineRef.current?.lists ?? []).filter((l) => l.critical);
-    const allDown = crit.length > 0 && crit.every((l) => l.all_down);
-    const allUp = crit.length > 0 && crit.every((l) => !l.all_down);
-
-    // fireBatch owns the precedence rule (cut-off > blocked > outage). Entries it suppressed
-    // stay pending, so an outage that outlives the cut-off is announced once cut-off clears.
-    const { suppressed } = fireBatch(
-      [...pendingRef.current.values()],
-      {
-        cutOff: baselineRef.current?.cut_off ?? false,
-        cutOffEdge,
-        allDown,
-        allUp,
-      },
+    if (!toldRef.current || !baselineRef.current) return;
+    // fireBatch owns the precedence rule (cut-off > blocked > outage).
+    const { told, back } = fireBatch(
+      toldRef.current,
+      baselineRef.current,
+      armedRef.current,
       configRef.current,
     );
-    if (!suppressed) pendingRef.current = new Map();
+    toldRef.current = told;
+    if (back.length > 0) setArmed([...armedRef.current].filter((id) => !back.includes(id)));
   }
 
-  /**
-   * Collect the Transition edges between the last settled snapshot and `s`, then advance the
-   * baseline and arm the flush if there is anything to say. Only ever called with a settled `s`.
-   */
-  function diffAgainstBaseline(s: Snapshot) {
-    const prev = baselineRef.current;
+  /** A settled snapshot outside the wake grace: the new baseline for the alerts and the history. */
+  function takeSettled(s: Snapshot) {
     baselineRef.current = s;
-    if (prev === null) return; // no baseline yet — first settled round
-    // Critical-list outage / recovery transitions.
-    const transitions = criticalTransitions(prev.lists, s.lists);
-    // Critical list entering fully-blocked (TLS interception) transitions.
-    // Spread order matters: blocked comes last so it overwrites a same-batch
-    // "down" edge for the same list in pendingRef (blocked is more specific).
-    const blocked = blockedTransitions(prev.lists, s.lists);
-    const all = [...transitions, ...blocked];
-    for (const t of all) {
-      pendingRef.current.set(t.id, { name: t.name, dir: t.dir });
-    }
-    // Cut-off (total no-access) has no list id, so it can't live in the list-id-keyed
-    // pendingRef — record the false→true edge on its own ref and let the flush rank it
-    // against the pending list edges. A true→false clearing is silent but still re-arms
-    // below, since it can release an outage the cut-off suppressed.
-    if (!prev.cut_off && s.cut_off) cutOffEdgeRef.current = true;
-    // Any edge — list Transition or a cut-off change in either direction — opens or extends
-    // the batch. A cut-off change alone must be able to open one: it can trip with no list
-    // transition at all.
-    if (all.length > 0 || prev.cut_off !== s.cut_off) {
-      armFlush();
-    }
+    toldRef.current = observe(toldRef.current, s);
+    setHistory(record(historyRef.current, s, Date.now()));
+    scheduleAlerts();
   }
 
   function handleSnapshot(s: Snapshot) {
     detectWake();
+    if (!s.settled) roundSinceWakeRef.current = true;
     if (isSettled(s)) {
       const graceUntil = wakeGraceUntilRef.current;
       if (graceUntil === null) {
-        diffAgainstBaseline(s);
-      } else if (!s.cut_off || Date.now() >= graceUntil) {
+        takeSettled(s);
+      } else if ((roundSinceWakeRef.current && !s.cut_off) || Date.now() >= graceUntil) {
         // The network proved itself, or the window ran out. Either way this is the settled
-        // state the one post-wake diff should describe.
+        // state the one post-wake comparison should describe.
         endWakeGrace(s);
       }
       // Otherwise: still inside the window — repaint only, baseline untouched.
@@ -397,15 +407,18 @@ function App() {
   function backgroundUpdateCheck() {
     if (updateRetryRef.current !== null) window.clearTimeout(updateRetryRef.current);
     updateRetryRef.current = null;
-    void runUpdateCheck().then(autoInstall, () => {
-      updateRetryRef.current = window.setTimeout(backgroundUpdateCheck, UPDATE_RETRY_MS);
-    });
+    void runUpdateCheck()
+      .then(autoInstall)
+      .catch(() => {
+        updateRetryRef.current = window.setTimeout(backgroundUpdateCheck, UPDATE_RETRY_MS);
+      });
   }
 
   /**
    * With `auto_update` on, a background check that found a release downloads and installs it
    * silently; it runs from the next launch. The hero still offers a restart for anyone who wants
-   * it now. A failure leaves the manual path ("available" or "ready") as it was.
+   * it now. A failure leaves the manual path ("available" or "ready") as it was, and rejects when
+   * the download failed, so it is retried like a failed check.
    */
   async function autoInstall() {
     if (!configRef.current?.auto_update) return;
@@ -413,7 +426,6 @@ function App() {
   }
 
   useEffect(() => {
-    api.getSnapshot().then((s) => s && handleSnapshot(s), report);
     // The startup update check waits for the config: it decides whether to auto-install.
     api.getConfig().then(setConfig, report).finally(backgroundUpdateCheck);
     api.takeLoadWarning().then((w) => w && setNotice(w));
@@ -428,15 +440,28 @@ function App() {
     let disposed = false;
     const unlisteners: (() => void)[] = [];
     const keep = (fn: () => void) => (disposed ? fn() : unlisteners.push(fn));
-    api.onStatusUpdate(handleSnapshot).then(keep);
-    api.onServiceUpdate((d) => {
-      const base = prevSnapshotRef.current;
-      if (!base) return;
-      handleSnapshot(mergeDelta(base, d));
-    }).then(keep);
+    // Both listeners go first, then the snapshot is fetched: a delta that lands in between waits for
+    // it and is applied on top, or its row would stay on Checking until its next probe.
+    const early: ServiceDelta[] = [];
+    const listening = [
+      api.onStatusUpdate(handleSnapshot).then(keep),
+      api.onServiceUpdate((d) => {
+        const base = prevSnapshotRef.current;
+        if (base) handleSnapshot(mergeDelta(base, d));
+        else early.push(d);
+      }).then(keep),
+    ];
+    void Promise.allSettled(listening)
+      .then(api.getSnapshot)
+      .then((s) => {
+        // A full push that came first is at least as new as this answer.
+        if (!s || disposed || prevSnapshotRef.current) return;
+        handleSnapshot(early.reduce(mergeDelta, s));
+      })
+      .catch(report);
     // The native app menu (macOS). A dialog already open wins: replacing it would drop its edits.
     api.onMenuAction((action) => {
-      if (modalRef.current) return;
+      if (modalRef.current || changelogRef.current) return;
       if (action === "edit-order") toggleEditOrder();
       else setModal({ kind: action === "settings" ? "settings" : "addList" });
     }).then(keep);
@@ -466,7 +491,7 @@ function App() {
     };
   }, []);
 
-  /** Resolves true once the update is on disk. */
+  /** Resolves true once the update is on disk; rejects when the download failed. */
   async function handleDownload(): Promise<boolean> {
     if (updatePhaseRef.current !== "available") return updatePhaseRef.current === "ready";
     setUpdatePhase("downloading");
@@ -475,19 +500,21 @@ function App() {
       await downloadUpdate(setDownloadProgress);
       setUpdatePhase("ready");
       return true;
-    } catch {
+    } catch (err) {
       setUpdatePhase("available");
-      return false;
+      throw new Error(`Couldn't download the update. ${err instanceof Error ? err.message : err}`);
     }
   }
 
   async function handleInstall() {
     try {
       await installAndRelaunch();
-    } catch {
+    } catch (err) {
       setUpdatePhase("ready");
+      throw new Error(`Couldn't install the update. ${err instanceof Error ? err.message : err}`);
     }
   }
+  const reportUpdate = (err: Error) => setNotice(err.message);
 
   async function handleInstallNow() {
     if (await handleDownload()) await handleInstall();
@@ -505,6 +532,22 @@ function App() {
       const cfg = await api.updateList(modal.id, name, icon, critical);
       setConfig(cfg);
     }
+  }
+
+  // Set once the last list is deleted: the "Add list" link takes the focus when it shows up.
+  const focusAddListRef = useRef(false);
+
+  async function handleDeleteList(id: string) {
+    const at = lists.findIndex((l) => l.id === id);
+    const next = lists[at + 1] ?? lists[at - 1];
+    setConfig(await api.removeList(id));
+    focusAddListRef.current = !next;
+    flushSync(() => setModal(null));
+    // The dialog gave the focus back to the deleted list's own button.
+    const target = next
+      ? [...document.querySelectorAll<HTMLElement>("[data-list-menu]")].find((b) => b.dataset.listMenu === next.id)
+      : document.querySelector<HTMLElement>(".loading .link-btn");
+    target?.focus();
   }
 
   async function handleSaveService(drafts: ServiceDraft[]) {
@@ -527,7 +570,10 @@ function App() {
   }
 
   // PointerSensor with a small activation distance so accidental clicks don't drag.
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   // Layout edits paint optimistically through showSnapshot (so the merge base moves with them);
   // the backend then saves, applies the same layout to its live snapshot and pushes it.
@@ -579,6 +625,16 @@ function App() {
     });
   }
 
+  // What every service row needs beyond its own status. No icons before the config says so: the
+  // request itself is what the switch turns off.
+  const rowInfo: RowInfo = {
+    now,
+    siteIcons: config?.site_icons ?? false,
+    failing: history?.failing,
+    armed,
+    onToggleArmed: toggleArmed,
+  };
+
   return (
     <main
       className={`app${snapshot?.cut_off ? " cut-off" : ""}`}
@@ -593,6 +649,7 @@ function App() {
     >
       <StatusHero
         snapshot={snapshot}
+        now={now}
         icon={config?.status_icon ?? "pulse"}
         onRefresh={api.refreshNow}
         menu={
@@ -600,14 +657,15 @@ function App() {
             onAddList={() => setModal({ kind: "addList" })}
             onEditOrder={toggleEditOrder}
             onOpenSettings={() => setModal({ kind: "settings" })}
+            onOpenHistory={() => setModal({ kind: "history" })}
             canEditOrder={canEditOrder(snapshot)}
             editingOrder={reorderMode}
           />
         }
         updatePhase={updatePhase}
         downloadProgress={downloadProgress}
-        onDownload={handleDownload}
-        onInstall={handleInstall}
+        onDownload={() => handleDownload().catch(reportUpdate)}
+        onInstall={() => handleInstall().catch(reportUpdate)}
       />
 
       {notice && (
@@ -632,12 +690,13 @@ function App() {
                   <SortableListItem
                     key={list.id}
                     list={list}
+                    rowInfo={rowInfo}
                     reorderMode={true}
                     onReorderServices={handleReorderServices}
                     onToggleCollapse={handleToggleCollapse}
                     onEditOrder={() => setReorderMode(true)}
                     onRemoveService={(lid, sid) => api.removeService(lid, sid).then(setConfig, report)}
-                    onRemoveList={(lid) => api.removeList(lid).then(setConfig, report)}
+                    onDeleteList={(list) => setModal({ kind: "deleteList", list })}
                     onEditList={(id, name, icon, critical) =>
                       setModal({ kind: "editList", id, name, icon, critical })
                     }
@@ -660,12 +719,13 @@ function App() {
               <ServiceList
                 key={list.id}
                 list={list}
+                rowInfo={rowInfo}
                 reorderMode={false}
                 onReorderServices={handleReorderServices}
                 onToggleCollapse={handleToggleCollapse}
                 onEditOrder={() => setReorderMode(true)}
                 onRemoveService={(lid, sid) => api.removeService(lid, sid).then(setConfig, report)}
-                onRemoveList={(lid) => api.removeList(lid).then(setConfig, report)}
+                onDeleteList={(list) => setModal({ kind: "deleteList", list })}
                 onEditList={(id, name, icon, critical) =>
                   setModal({ kind: "editList", id, name, icon, critical })
                 }
@@ -687,8 +747,12 @@ function App() {
           {lists.length === 0 &&
             (config?.lists.length === 0 ? (
               <p className="loading">
-                No lists yet —{" "}
-                <button className="link-btn" onClick={() => setModal({ kind: "addList" })}>
+                No lists yet.{" "}
+                <button
+                  className="link-btn"
+                  autoFocus={focusAddListRef.current}
+                  onClick={() => setModal({ kind: "addList" })}
+                >
                   Add list
                 </button>
               </p>
@@ -728,10 +792,20 @@ function App() {
         />
       )}
 
-      {changelog && (
-        <ChangelogModal
-          entries={changelog}
-          onClose={() => setChangelog(null)}
+      {modal?.kind === "deleteList" && (
+        <DeleteListDialog
+          list={modal.list}
+          onDelete={() => handleDeleteList(modal.list.id)}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal?.kind === "history" && (
+        <RecentChanges
+          entries={history?.entries ?? []}
+          now={now}
+          onClear={() => historyRef.current && setHistory({ ...historyRef.current, entries: [] })}
+          onClose={() => setModal(null)}
         />
       )}
 
@@ -765,6 +839,14 @@ function App() {
             })
         }
       />
+
+      {/* After Settings: its "Release notes" opens this on top, and unsaved changes stay put. */}
+      {changelog && (
+        <ChangelogModal
+          entries={changelog}
+          onClose={() => setChangelog(null)}
+        />
+      )}
     </main>
   );
 }

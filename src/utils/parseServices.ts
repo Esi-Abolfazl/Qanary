@@ -1,6 +1,9 @@
 import { splitHostPort } from "./parseHost";
 import type { Endpoint, EndpointDraft, ServiceDraft } from "../types";
 
+/** The Latin comma, and the one a Persian or Arabic keyboard types. */
+const COMMA = /[,،]/;
+
 /**
  * Parse a comma-separated endpoints field ("host1, host2:8080"). Entries that can't be read are
  * returned in `invalid` (verbatim) instead of being dropped, so the modal can name them.
@@ -8,7 +11,7 @@ import type { Endpoint, EndpointDraft, ServiceDraft } from "../types";
 export function parseEndpoints(text: string): { endpoints: EndpointDraft[]; invalid: string[] } {
   const endpoints: EndpointDraft[] = [];
   const invalid: string[] = [];
-  for (const raw of text.split(",").map((h) => h.trim()).filter(Boolean)) {
+  for (const raw of text.split(COMMA).map((h) => h.trim()).filter(Boolean)) {
     const ep = splitHostPort(raw);
     if (ep) endpoints.push(ep);
     else invalid.push(raw);
@@ -38,12 +41,20 @@ export function parseServiceLines(text: string): { drafts: ServiceDraft[]; inval
     let hostsPart = line;
 
     // "Label: h1, h2" — but not "h.com:8080" (port), "https://h.com" (scheme), or "h.com: …"
-    // (a dot means the part before the colon is a host, not a label).
+    // (a dot means the part before the colon is a host, not a label). "Booking.com: booking.com"
+    // is a label: a space follows the colon and everything after it reads as endpoints.
     if (colonIdx > 0) {
       const before = line.slice(0, colonIdx).trim();
       const after = line.slice(colonIdx + 1);
-      const isPort = /^\d+(\/.*)?$/.test(after.trim());
-      if (!isPort && !after.startsWith("//") && !before.includes(",") && !before.includes(".")) {
+      const isPort = /^\d+(\/.*)?$/.test(after.split(COMMA)[0].trim());
+      const rest = parseEndpoints(after);
+      const dottedLabel = /^\s/.test(after) && rest.endpoints.length > 0 && rest.invalid.length === 0;
+      if (
+        !isPort &&
+        !after.startsWith("//") &&
+        !COMMA.test(before) &&
+        (!before.includes(".") || dottedLabel)
+      ) {
         rawLabel = before;
         hostsPart = after;
       }

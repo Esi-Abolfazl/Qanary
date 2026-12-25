@@ -28,8 +28,8 @@ vi.mock("@tauri-apps/plugin-updater", () => ({
   check: vi.fn(async () => mockUpdate),
 }));
 
-vi.mock("@tauri-apps/plugin-process", () => ({
-  relaunch: vi.fn(),
+vi.mock("./api", () => ({
+  restartApp: vi.fn(),
 }));
 
 // Import after mocks are registered.
@@ -55,7 +55,7 @@ describe("checkForUpdate — guard", () => {
     mockUpdate = handleB;
     await checkForUpdate(); // pending must stay handleA
 
-    await installAndRelaunch().catch(() => {}); // relaunch mock throws — ignore
+    await installAndRelaunch().catch(() => {}); // only the install matters here
     expect(handleA.install).toHaveBeenCalled();
     expect(handleB.install).not.toHaveBeenCalled();
   });
@@ -100,6 +100,41 @@ describe("downloadUpdate", () => {
   });
 });
 
+describe("a stalled download", () => {
+  it("rejects after a minute without progress, and its late result is ignored", async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    try {
+      const update = await import("./update");
+      const handle = makeUpdate("4.0.0");
+      mockUpdate = handle;
+      await update.checkForUpdate();
+      let progress: (e: unknown) => void = () => {};
+      handle.download.mockImplementation((cb) => {
+        progress = cb;
+        return new Promise(() => {});
+      });
+      const onProgress = vi.fn();
+      const failed = vi.fn();
+      update.downloadUpdate(onProgress).catch(failed);
+
+      progress({ event: "Started", data: { contentLength: 1000 } });
+      await vi.advanceTimersByTimeAsync(50_000);
+      progress({ event: "Progress", data: { chunkLength: 500 } }); // slow is fine
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(failed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(failed).toHaveBeenCalledTimes(1);
+
+      onProgress.mockClear();
+      progress({ event: "Finished" });
+      expect(onProgress).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("a downloaded update is the one that installs", () => {
   it("a newer release found after the download doesn't replace it", async () => {
     // Fresh module: the download test above has already pinned its own handle.
@@ -124,8 +159,8 @@ describe("auto-update installs without relaunching", () => {
   it("a later restart only relaunches; the update installs once", async () => {
     vi.resetModules();
     const update = await import("./update");
-    const { relaunch } = await import("@tauri-apps/plugin-process");
-    vi.mocked(relaunch).mockClear();
+    const { restartApp } = await import("./api");
+    vi.mocked(restartApp).mockClear();
     const handle = makeUpdate("3.0.0");
     mockUpdate = handle;
     await update.checkForUpdate();
@@ -133,10 +168,10 @@ describe("auto-update installs without relaunching", () => {
 
     await update.installUpdate();
     expect(handle.install).toHaveBeenCalledTimes(1);
-    expect(relaunch).not.toHaveBeenCalled();
+    expect(restartApp).not.toHaveBeenCalled();
 
     await update.installAndRelaunch();
     expect(handle.install).toHaveBeenCalledTimes(1);
-    expect(relaunch).toHaveBeenCalledTimes(1);
+    expect(restartApp).toHaveBeenCalledTimes(1);
   });
 });

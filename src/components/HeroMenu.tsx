@@ -2,18 +2,20 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { DRAWER_MS, useCollapsible } from "./useCollapsible";
 
-/** The hero's ☰ button. It opens a glass drawer to its left with Add list, Edit order and
- *  Settings: icons only, each named in a tip on hover or keyboard focus. */
+/** The hero's ☰ button. It opens a glass drawer to its left with Add list, Edit order,
+ *  Settings and Recent changes: icons only, each named in a tip on hover or keyboard focus. */
 export function HeroMenu({
   onAddList,
   onEditOrder,
   onOpenSettings,
+  onOpenHistory,
   canEditOrder,
   editingOrder,
 }: {
   onAddList: () => void;
   onEditOrder: () => void;
   onOpenSettings: () => void;
+  onOpenHistory: () => void;
   canEditOrder: boolean;
   editingOrder: boolean;
 }) {
@@ -43,6 +45,8 @@ export function HeroMenu({
 
   function run(action: () => void) {
     setOpen(false);
+    // The drawer goes away, so a dialog the action opens must hand the focus back to the ☰.
+    toggleRef.current?.focus();
     action();
   }
 
@@ -60,6 +64,7 @@ export function HeroMenu({
       pressed: editingOrder,
     },
     { key: "settings", label: "Settings", keys: "⌘,", icon: "settings", onClick: onOpenSettings },
+    { key: "history", label: "Recent changes", icon: "history", onClick: onOpenHistory },
   ] as const;
 
   return (
@@ -93,7 +98,7 @@ export function HeroMenu({
               <Icon name={a.icon} size={18} strokeWidth={1.8} />
               <span className="hero-tip" aria-hidden="true">
                 {a.label}
-                <kbd>{a.keys}</kbd>
+                {"keys" in a && <kbd>{a.keys}</kbd>}
               </span>
             </button>
           ))}

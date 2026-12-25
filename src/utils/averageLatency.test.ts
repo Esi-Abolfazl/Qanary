@@ -7,6 +7,9 @@ const ep = (state: ServiceState, latency_ms: number | null, id = "e"): EndpointS
   host: "h",
   state,
   latency_ms,
+  port: 443,
+  reason: null,
+  checked_at: null,
 });
 
 describe("averageLatency", () => {

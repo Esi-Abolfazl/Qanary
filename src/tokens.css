@@ -62,7 +62,7 @@
   --bg-layer: light-dark(#f3f4f8, #1c1c1f); /* menus, modals */
   --bg-inset: light-dark(rgba(30, 28, 60, 0.07), rgba(255, 255, 255, 0.07)); /* inputs, wells */
   --text-strong: light-dark(#15131f, #ffffff);
-  --text-muted: light-dark(rgba(21, 19, 31, 0.6), rgba(255, 255, 255, 0.66));
+  --text-muted: light-dark(rgba(21, 19, 31, 0.66), rgba(255, 255, 255, 0.66));
   --border: light-dark(rgba(30, 28, 60, 0.14), rgba(255, 255, 255, 0.12));
 
   /* ---- Glass surfaces (theme-adaptive) ---- */
@@ -71,7 +71,7 @@
   --stroke: light-dark(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.12));
   /* Tinted red used for "Down"/"Critical" text — plain --state-down is too pale on
    * the dark glass and too bright on the light one. */
-  --down-ink: light-dark(#c4221b, #ff8f89);
+  --down-ink: light-dark(#b01c16, #ff8f89);
   --glass-blur: blur(40px) saturate(1.6);
 
   /* ---- One language for fill, line, light and focus (theme-adaptive) ----
