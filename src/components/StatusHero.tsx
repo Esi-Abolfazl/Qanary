@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { Fragment, useEffect, useRef } from "react";
 import type { Severity, Snapshot, StatusIcon } from "../types";
 import type { UpdatePhase } from "../App";
 import { Canary } from "./Canary";
@@ -55,6 +55,16 @@ function moodOf(
   if (services.length === 0) return "idle"; // nothing to watch
   if (cutOff) return "offline";
   return overall === "green" ? "ok" : overall === "yellow" ? "warn" : "alarm";
+}
+
+/** An IPv6 address the short way (RFC 5952), which is how a URL writes its host. */
+function shortIp(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  try {
+    return new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+  } catch {
+    return ip;
+  }
 }
 
 /** The status orb — status badge + refresh button in one.
@@ -191,7 +201,7 @@ export function StatusHero({
               title={
                 wan
                   ? `${wan.ip}\n${wan.country_code ? `${wan.country_name} (${wan.country_code})` : "Country unknown"}. ${checkedText(wan.checked_at, now)}.`
-                  : "Your IP isn't known yet."
+                  : undefined
               }
             >
               {wan ? (
@@ -199,10 +209,20 @@ export function StatusHero({
                   <span className="flag">{wan.flag_emoji || "🏳️"}</span>
                   <span className="wan-cc">{wan.country_code || "??"}</span>
                   <i className="wan-sep" aria-hidden="true" />
-                  <span className="wan-ip">{wan.ip}</span>
+                  <span className="wan-ip">
+                    {/* Too long for one line, it breaks after a colon. */}
+                    {shortIp(wan.ip)
+                      .split(/(?<=:)/)
+                      .map((part, i) => (
+                        <Fragment key={i}>
+                          {i > 0 && <wbr />}
+                          {part}
+                        </Fragment>
+                      ))}
+                  </span>
                 </>
               ) : (
-                <span className="wan-ip">—</span>
+                <span>IP not known yet</span>
               )}
             </div>
 

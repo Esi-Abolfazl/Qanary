@@ -127,7 +127,7 @@ export function StatusIconPicker({
         </div>
         {helpOpen && (
           <div className="icon-popover" role="dialog" aria-label="What each state looks like">
-            <div className="icon-popover-title">{ORB_STYLE_LABEL[statusIcon]} — what each state looks like</div>
+            <div className="icon-popover-title">What each {ORB_STYLE_LABEL[statusIcon]} state looks like</div>
             <div className="icon-states">
               {ORB_MOODS.map(({ mood, title }) => (
                 <div key={mood} className="icon-state">

@@ -84,9 +84,11 @@
   --raised: light-dark(#fff, rgba(255, 255, 255, 0.12)); /* a selected item lifted off its well */
   --hl: light-dark(#fff, rgba(255, 255, 255, 0.07)); /* the lit top edge of a surface */
   --hl-strong: light-dark(#fff, rgba(255, 255, 255, 0.12)); /* the same, on a sheet or a lifted chip */
-  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--brand) 55%, transparent);
-  --focus-ring-sm: 0 0 0 2px color-mix(in srgb, var(--brand) 60%, transparent); /* text-sized targets */
-  --focus-ring-soft: 0 0 0 3px color-mix(in srgb, var(--brand) 30%, transparent); /* a field */
+  /* At least 3:1 on every surface, the orb's glow included. Canary yellow is 1.2:1 on a light card. */
+  --focus-color: light-dark(#4a3800, var(--brand));
+  /* The gap keeps the ring apart from a control of its own colour, like a yellow button in dark. */
+  --focus-ring: 0 0 0 2px var(--bg-layer), 0 0 0 4px var(--focus-color);
+  --focus-ring-soft: 0 0 0 3px color-mix(in srgb, var(--focus-color) 30%, transparent); /* a field, around its --focus-color border */
 
   /* A menu or popover: opaque so it reads over any glow, one gradient, one edge, one shadow. */
   --menu-bg: linear-gradient(180deg, light-dark(#faf9ff, #2c2c32), light-dark(#eceaf6, #1f1f24));

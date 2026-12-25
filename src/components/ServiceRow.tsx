@@ -5,7 +5,7 @@ import { useCollapsible } from "./useCollapsible";
 import { useMenu } from "./useMenu";
 import { averageLatency, averageLatencyTitle } from "../utils/averageLatency";
 import type { FailingSince } from "../utils/history";
-import { failingFor, failureText, readingTitle, reasonText } from "../utils/reading";
+import { failingFor, failureText, readingTitle, reasonSuffix } from "../utils/reading";
 import { isFailing, isUnreachable } from "../utils/status";
 import { checkedText } from "../utils/time";
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
@@ -173,7 +173,7 @@ export function ServiceRow({
       : status.state === "blocked"
         ? "Blocked"
         : "Down";
-  const badgeWhy = multiEndpoint ? "" : reasonText(primaryEndpoint);
+  const badgeWhy = multiEndpoint ? "" : reasonSuffix(primaryEndpoint);
   // The endpoint that gives the service its state (worst wins) also explains it.
   const lead = status.endpoints.find((e) => e.state === status.state) ?? primaryEndpoint;
   const title = lead && readingTitle(lead, info.now);
@@ -291,7 +291,7 @@ export function ServiceRow({
       {badge && (
         <span className="row-badge" data-state={status.state} title={title}>
           {badge}
-          {badgeWhy && <span className="row-badge-why"> ({badgeWhy})</span>}
+          {badgeWhy && <span className="row-badge-why">{badgeWhy}</span>}
         </span>
       )}
 
@@ -312,7 +312,7 @@ export function ServiceRow({
           className="list-menu-btn"
           onClick={menu.toggle}
           title="Service options"
-          aria-haspopup="menu"
+          aria-label={`Options for ${status.label}`}
           aria-expanded={menu.open}
         >
           <Icon name="ellipsisVertical" />

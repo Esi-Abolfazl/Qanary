@@ -129,7 +129,7 @@ test("6 — a list reorder survives the next service-update", async ({
   const names = page.locator(".list-name-text");
   await expect(names).toHaveText(["Internet", "Intranet"]);
 
-  await page.getByRole("button", { name: "List options" }).first().click();
+  await page.getByRole("button", { name: "Options for Internet" }).click();
   await page.getByRole("button", { name: "Edit order" }).click();
 
   const grip = page.locator(".list-grip-btn");
@@ -484,7 +484,7 @@ test("10 — long names never push a row's buttons out of its card", async ({
   for (const width of [460, 400]) {
     await setWidth(page, width, 560);
     await emitEvent("status-update", longSnapshot(LONG_LIST, LONG_SERVICE));
-    await expect(page.getByRole("button", { name: LONG_SERVICE })).toBeVisible();
+    await expect(page.getByRole("button", { name: LONG_SERVICE, exact: true })).toBeVisible();
     const card = await right(".list");
     // Every row (a group and a plain service) keeps its ⋮ inside the card…
     for (let i = 0; i < 2; i++) {

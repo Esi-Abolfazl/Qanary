@@ -86,7 +86,7 @@ export function ServiceList({
   onToggleCollapse: (listId: string, collapsed: boolean) => void;
   onEditOrder: () => void;
 } & Partial<GripProps>) {
-  // "All unreachable" replaces the services-up count when the whole list is down.
+  // "All unreachable" replaces the count when the whole list is down. Blocked counts as up (ADR-0035).
   const allDown = list.all_down && list.services.length > 0;
   const critDown = list.critical && allDown;
   const upCount = list.services.filter((s) => s.state !== "down").length;
@@ -227,8 +227,11 @@ export function ServiceList({
             <span className="list-count-short">All down</span>
           </small>
         ) : (
-          <small className="list-count" title="Services up">
-            {upCount}/{list.services.length}
+          <small
+            className="list-count"
+            title={allChecking ? "Services in this list" : "Services not down. Blocked ones are counted."}
+          >
+            {allChecking ? list.services.length : `${upCount}/${list.services.length}`}
           </small>
         )}
         {!reorderMode && (
@@ -248,7 +251,7 @@ export function ServiceList({
               data-list-menu={list.id}
               onClick={menu.toggle}
               title="List options"
-              aria-haspopup="menu"
+              aria-label={`Options for ${list.name}`}
               aria-expanded={menu.open}
             >
               <Icon name="ellipsisHorizontal" />
