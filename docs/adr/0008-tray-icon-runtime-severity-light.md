@@ -41,8 +41,8 @@ Refresh now (spawn a probe cycle), and Quit. Left-clicking the tray icon also to
 the window. Closing the window hides it to the tray rather than quitting; the probe
 loop continues running in the background.
 
-*Amended 2026-12-25:* a left click hides the window only when it is in front. A window behind others, or on another
-Space, comes to the front (`icon_clicked` in `tray.rs`). The menu item Show / Hide still only toggles.
+*Amended 2026-12-25:* a left click always opens the window and brings it to the front. It never hides it
+(`show_window` in `tray.rs`). A right click opens the menu, where Show / Hide still toggles.
 
 Transition detection remains in the TypeScript frontend. The tray consumes only
 `snapshot.overall` (a `Severity` value), which is already available from the backend.

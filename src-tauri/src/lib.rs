@@ -192,13 +192,11 @@ pub fn run() {
         })
         // Close-to-tray: intercept the close button and hide instead of quit.
         // The probe loop keeps running. Quit remains available via the tray menu.
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { api, .. } => {
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
             }
-            tauri::WindowEvent::Focused(false) => tray::note_blur(),
-            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,

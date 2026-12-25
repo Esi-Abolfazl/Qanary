@@ -3,8 +3,8 @@
 //! `build_tray` creates the menu-bar icon and wires all interactions:
 //!   - Icon colour and shape reflect `Severity` (green / amber / red), drawn as rings or a
 //!     heartbeat (`StatusIcon`), bare or cut out of a filled plate.
-//!   - Left-click → hide the main window if it is in front, else show it.
-//!   - Context menu → Show / Hide · Refresh now · Quit.
+//!   - Left-click → show the main window in front; it never hides it.
+//!   - Right-click → the menu: the lists · Show / Hide · Refresh now · Quit.
 //!
 //! Icon pixels are generated at runtime — no binary asset files.
 //!
@@ -15,7 +15,7 @@ use crate::models::{Severity, StatusIcon};
 use crate::tray_menu::{list_lines, Dot, ListLine};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{
     image::Image,
     menu::{IconMenuItem, Menu, MenuItem, PredefinedMenuItem},
@@ -882,31 +882,6 @@ fn toggle_window(app: &AppHandle) {
     }
 }
 
-/// When the main window last lost focus.
-static BLURRED_AT: Mutex<Option<Instant>> = Mutex::new(None);
-
-pub fn note_blur() {
-    *BLURRED_AT.lock().unwrap() = Some(Instant::now());
-}
-
-/// A click on the icon: hide the window only when the user can see it. One behind other windows, or
-/// on another Space, also counts as visible, so ask for focus. The click itself can take the focus
-/// first (it does on Windows), so a window that lost it a moment ago still counts.
-fn icon_clicked(app: &AppHandle) {
-    let Some(win) = app.get_webview_window("main") else {
-        return;
-    };
-    let just_blurred = BLURRED_AT
-        .lock()
-        .unwrap()
-        .is_some_and(|at| at.elapsed() < Duration::from_millis(500));
-    if win.is_visible().unwrap_or(false) && (just_blurred || win.is_focused().unwrap_or(false)) {
-        let _ = win.hide();
-    } else {
-        show_window(app);
-    }
-}
-
 /// Build and register the tray icon and its context menu.
 ///
 /// Must be called once inside `setup()`, before the first `emit_checking`.
@@ -921,7 +896,7 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         // strips the colour. Keep our RGBA colours so the traffic-light reads.
         .icon_as_template(false)
         .menu(&menu)
-        // macOS shows the menu on left-click by default; we want click = toggle window.
+        // macOS shows the menu on left-click by default; we want click = show the window.
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             ID_SHOW_HIDE => toggle_window(app),
@@ -940,7 +915,7 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                icon_clicked(tray.app_handle());
+                show_window(tray.app_handle());
             }
         })
         .build(app)?;
