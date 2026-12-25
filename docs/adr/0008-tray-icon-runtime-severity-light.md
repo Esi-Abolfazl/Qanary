@@ -44,6 +44,8 @@ loop continues running in the background.
 *Amended 2026-12-25:* a left click always opens the window and brings it to the front. It never hides it
 (`show_window` in `tray.rs`). A right click opens the menu
 (ADR-0035). Its Show / Hide gave way to Open Qanary, which never hides the window either.
+This needs Tauri 2.12 or later: macOS 27 opens any menu that stays attached to the icon on every click,
+and from that version the menu is attached only while it is shown.
 
 Transition detection remains in the TypeScript frontend. The tray consumes only
 `snapshot.overall` (a `Severity` value), which is already available from the backend.

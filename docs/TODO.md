@@ -61,6 +61,7 @@
   - [ ] IPC, site icons and sounds under the new CSP in WKWebView.
   - [ ] A real sleep and wake. (An alert after 15 minutes with the window hidden was run on macOS 27.)
   - [ ] A click on the Dock icon and on the menu-bar icon, with the window closed, behind others, on another Space, minimized, and with Hide Dock icon on.
+  - [ ] VoiceOver or keyboard press on the menu-bar icon: with tray-icon 0.25 it may open nothing, because the menu is no longer attached (ADR-0008).
   - [ ] A real VPN, DNS and system proxy change (ADR-0018, ADR-0052).
   - [ ] The login item repair after the app is moved (ADR-0009).
   - [ ] Dialog focus and keyboard reordering in WKWebView.
