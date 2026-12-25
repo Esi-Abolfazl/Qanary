@@ -1,7 +1,7 @@
 //! Loading and saving the persisted `Config` as JSON.
 //!
 //! The path comes from Tauri's per-app config dir (see `lib.rs`); on macOS that's
-//! `~/Library/Application Support/Qanary/config.json`. A missing file seeds `Config::default()`.
+//! `~/Library/Application Support/com.qanary.app/config.json`. A missing file seeds `Config::default()`.
 //! A file we can't use (unreadable, invalid JSON, written by a newer app) is never overwritten:
 //! it is moved aside to `config.json.bad-<ms>` first, then the app starts from defaults and
 //! reports it once through `take_load_warning` (ADR-0030).
@@ -174,29 +174,32 @@ pub fn migrate(cfg: &mut Config) {
                     }
                 }
             }
-            1 => {
-                // Step 1→2: the default IP providers now start with the foreign ones. Only an
-                // untouched default list moves; one the user edited keeps its order.
-                const OLD_DEFAULT: [&str; 4] = [
-                    "ip.shecan.ir",
-                    "ifconfig.me/ip",
-                    "api.ipify.org",
-                    "ipify.ir",
-                ];
-                if cfg.ip_providers == OLD_DEFAULT {
-                    cfg.ip_providers = models::default_ip_providers();
-                }
-            }
             _ => break, // unknown future version — stop; import_config rejects these
         }
         cfg.schema_version += 1;
+    }
+
+    // The default IP providers now start with the foreign ones. Only an untouched default list
+    // moves; one the user edited keeps its order. Not a schema step: the shape is the same, and
+    // an older app must still open this file.
+    if !cfg.ip_providers_updated {
+        const OLD_DEFAULT: [&str; 4] = [
+            "ip.shecan.ir",
+            "ifconfig.me/ip",
+            "api.ipify.org",
+            "ipify.ir",
+        ];
+        if cfg.ip_providers == OLD_DEFAULT {
+            cfg.ip_providers = models::default_ip_providers();
+        }
+        cfg.ip_providers_updated = true;
     }
 }
 
 /// Bring the alert settings into a legal shape: clamp `notify_volume` to `0..=100`, catching a
 /// hand-edited or imported `101..=255`. Runs on load, on import, and on every settings write.
 ///
-/// `notify_volume` and the three `*_sound` flags are **independent** (ADR-0028): volume `0` mutes
+/// `notify_volume` and the four `*_sound` flags are **independent** (ADR-0028): volume `0` mutes
 /// the audio and leaves the flags alone, so `{notify_volume: 0, blocked_sound: true}` is a legal
 /// state. It stays honest because the frontend never reads a `*_sound` flag as "audible" on its
 /// own — `alerts.ts::soundAudible` is the single predicate for that, and it is what
@@ -407,7 +410,7 @@ mod tests {
         assert_eq!(clamp_volume(255), 100);
     }
 
-    /// Volume 0 is a mute, not a reset: the three `*_sound` flags survive it, so raising the
+    /// Volume 0 is a mute, not a reset: the `*_sound` flags survive it, so raising the
     /// volume again restores exactly the directions the user had configured (ADR-0028).
     #[test]
     fn normalize_alerts_zero_volume_keeps_sound_flags() {

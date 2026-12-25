@@ -79,8 +79,9 @@ bundle can be verified. It is not an Apple certificate, and Gatekeeper still blo
   can no longer auto-update (they reject unverifiable manifests). Must be backed up securely.
 - Builds without an Apple certificate trigger a Gatekeeper warning on first manual launch.
   *Amended 2026-12-25:* macOS 15 removed the right-click, Open way. The README has the current steps.
-- *Amended 2026-12-25:* the minimum is macOS 12, and the UI also needs Safari 17.5 (`light-dark()`). The app
-  cannot require the Safari version, so an older one gives wrong colours.
+- *Amended 2026-12-25:* Qanary is made for macOS 12 or later with Safari 17.5 (`light-dark()`). An older one runs
+  it with some wrong colours. The bundle sets no `minimumSystemVersion` of its own: the updater does not check
+  it, so a raised minimum would replace a working copy with one that macOS refuses to open.
 - The public key baked into a shipped binary cannot be rotated for those installs without
   a full reinstall. Key rotation is a breaking change to the update chain.
 

@@ -12,8 +12,9 @@ use crate::models::{
 };
 use crate::state::AppState;
 use crate::{EVENT_SERVICE, EVENT_STATUS};
-use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::broadcast::{error::TryRecvError, Receiver};
 
@@ -80,6 +81,48 @@ fn drain(signal_rx: &mut Receiver<()>) {
     ) {}
 }
 
+/// Probe everything now, the WAN lookup included, with no Checking paint. The round stays the same,
+/// so a probe that is already running finishes, and its Service is probed again after it.
+pub fn look_again(state: &AppState) {
+    state.sweep.fetch_add(1, Ordering::SeqCst);
+    let _ = state.probe_now.send(()); // Err just means no subscribers yet: harmless
+}
+
+/// How long network changes may keep the snapshot from settling.
+const NETWORK_UNSETTLED_MAX: Duration = Duration::from_secs(30);
+
+/// Whether a network change at `now` may paint Checking and start a new round. Every new round
+/// drops what the last one found, and nothing alerts before a round finishes, so a network that
+/// changes every few seconds would hide a real outage. `since` is the first change since the last
+/// settled snapshot; `land` clears it.
+pub fn may_repaint(since: &mut Option<Instant>, now: Instant) -> bool {
+    now.duration_since(*since.get_or_insert(now)) < NETWORK_UNSETTLED_MAX
+}
+
+/// Run `probe` to its end, or give it up (`None`) as soon as a new round starts: its result would be
+/// dropped anyway. Dropping the future aborts its endpoint tasks, which frees their permits for the
+/// new round. A signal inside the same round (`look_again`) doesn't stop it.
+async fn unless_new_round<T>(
+    probe: impl Future<Output = T>,
+    round: &AtomicU64,
+    started: u64,
+    signal_rx: &mut Receiver<()>,
+) -> Option<T> {
+    // `&mut probe` below needs a future that stays at one place in memory.
+    tokio::pin!(probe);
+    loop {
+        tokio::select! {
+            result = &mut probe => return Some(result),
+            // Can't spin on a closed channel: the sender lives in `AppState`, as long as the app.
+            _ = signal_rx.recv() => {
+                if round.load(Ordering::SeqCst) != started {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
 /// One **Service probe task**: probe this Service forever, pushing a Status delta each time, on a
 /// cadence it owns. Runs until aborted by the supervisor (config change).
 ///
@@ -94,17 +137,20 @@ async fn run_service_task(
 ) {
     // True while the probe about to run is the second look at a failure (see `newly_failing`).
     let mut confirming = false;
+    // The last `look_again` this task has answered.
+    let mut swept = app.state::<AppState>().sweep.load(Ordering::SeqCst);
 
     loop {
-        // Order matters: drain, then the round, then the clients. A Refresh or network change
-        // that lands after the drain still has its signal waiting, and one that lands after the
-        // round is read makes this result stale.
+        // Order matters: drain, then the round and the sweep, then the clients. A Refresh or
+        // network change that lands after the drain still has its signal waiting, and one that
+        // lands after the round is read makes this result stale.
         drain(&mut signal_rx);
         // Read the live settings, then DROP each guard before any await (the config can mutate;
         // we always pick up the latest). Honour the floor.
-        let (round, base, timeout_ms, check_block, clients, sem, memory) = {
+        let (round, sweep, base, timeout_ms, check_block, clients, sem, memory) = {
             let state = app.state::<AppState>();
             let round = state.round.load(Ordering::SeqCst);
+            let sweep = state.sweep.load(Ordering::SeqCst);
             let clients = state.clients.lock().unwrap().clone();
             let cfg = state.config.lock().unwrap();
             // Base interval is decided by this Service's parent list criticality.
@@ -122,6 +168,7 @@ async fn run_service_task(
             let check_block = cfg.checks_block(&service);
             (
                 round,
+                sweep,
                 base,
                 cfg.timeout_ms,
                 check_block,
@@ -132,9 +179,13 @@ async fn run_service_task(
         };
 
         // Probe with NO lock held (network I/O).
-        let status =
-            crate::probe::probe_service(&service, &clients, &sem, timeout_ms, check_block, &memory)
-                .await;
+        let probe =
+            crate::probe::probe_service(&service, &clients, &sem, timeout_ms, check_block, &memory);
+        let state = app.state::<AppState>();
+        let Some(status) = unless_new_round(probe, &state.round, round, &mut signal_rx).await
+        else {
+            continue; // everything shows Checking again: probe at once
+        };
 
         // A failure of something that was fine gets a second look before anyone sees it, so one
         // lost packet is no outage. A signal ends the wait early: the next probe is that second
@@ -155,12 +206,23 @@ async fn run_service_task(
             &app,
             &list_id,
             &service.id,
-            Origin { generation, round },
+            Origin {
+                generation,
+                round,
+                in_sweep: sweep != swept,
+            },
             |_| status,
         ) {
             Landing::Applied => crate::tray::update_icon(&app),
-            Landing::OldRound => continue, // everything shows Checking again: probe at once
-            Landing::Dropped => {}
+            // The new round's signal is still waiting, or about to come: it ends the wait below.
+            Landing::OldRound | Landing::Dropped => {}
+        }
+        swept = sweep;
+
+        // `look_again` was called while this probe ran, and the probe took its signal: what it found
+        // is from before that.
+        if state.sweep.load(Ordering::SeqCst) != sweep {
+            continue;
         }
 
         // Wait the interval, but wake early on a "probe now" signal.
@@ -232,6 +294,8 @@ enum Landing {
 struct Origin {
     generation: u64,
     round: u64,
+    /// The Service's first result after a `look_again`, which measures everything already.
+    in_sweep: bool,
 }
 
 /// Why a result may not touch the snapshot, if it may not. `abort()` lands only at an await, so a
@@ -267,6 +331,7 @@ fn land(
     let live = Origin {
         generation: state.generation.load(Ordering::SeqCst),
         round: state.round.load(Ordering::SeqCst),
+        ..origin
     };
     if let Some(dropped) = outdated(live, origin) {
         return dropped;
@@ -279,11 +344,17 @@ fn land(
     };
 
     let down_lists = |snap: &Snapshot| snap.lists.iter().map(|l| l.all_down).collect::<Vec<_>>();
-    let (was_settled, was_cut_off, was_down) = (snap.settled, snap.cut_off, down_lists(snap));
+    let (was_settled, was_down) = (snap.settled, down_lists(snap));
     let Some(delta) = recompute_delta(snap, list_id, next) else {
         return Landing::Dropped;
     };
-    crate::probe::note_cut_off(&state.was_cut_off, &state.block_memory, delta.cut_off);
+    // Only a settled snapshot says whether the internet is there; until then `cut_off` is false.
+    let mut back_online = false;
+    if delta.settled {
+        back_online =
+            crate::probe::note_cut_off(&state.was_cut_off, &state.block_memory, delta.cut_off);
+        *state.network_unsettled_since.lock().unwrap() = None;
+    }
 
     // The end of a one-off check can release what other lists were holding (`recompute_delta`),
     // and a delta carries only its own list: then the whole snapshot goes out.
@@ -299,15 +370,16 @@ fn land(
         app.emit(EVENT_SERVICE, &delta)
     };
 
-    // An unsettled snapshot is a round in flight, which already probes everything and the WAN.
-    if was_settled {
-        if was_cut_off && !delta.cut_off {
-            // The internet is back: look at everything now (the WAN task listens too) rather than
-            // let each service wait out its interval.
-            let _ = state.probe_now.send(());
-        } else if was_down != is_down {
-            state.wan_now.notify_one(); // the IP may have changed with it
-        }
+    // Look at everything now rather than let each service wait out its interval:
+    // - the internet is back (a service that failed early in this round would stay down);
+    // - a list went down, and what the other lists show can be minutes old: is it only this list, or
+    //   the whole internet? Not in a round in flight or a sweep, which measure everything already, so
+    //   one list going down can't start a chain.
+    let went_down = was_down.iter().zip(&is_down).any(|(was, is)| *is && !*was);
+    if back_online || (was_settled && went_down && !origin.in_sweep) {
+        look_again(&state);
+    } else if was_settled && was_down != is_down {
+        state.wan_now.notify_one(); // the IP may have changed with it
     }
     Landing::Applied
 }
@@ -422,6 +494,7 @@ pub fn check_now(
     }
 
     let generation = state.generation.load(Ordering::SeqCst);
+    let mut signal_rx = state.probe_now.subscribe(); // before the round is read, to miss none
     let Some(round) = apply_marking(app, list_id, service_id, generation, endpoint_id) else {
         return Err("That service has no status yet".into());
     };
@@ -432,14 +505,21 @@ pub fn check_now(
     let endpoint_only = endpoint_id.is_some();
     tauri::async_runtime::spawn(async move {
         // Probe with NO lock held (network I/O).
-        let fresh =
-            crate::probe::probe_service(&service, &clients, &sem, timeout_ms, check_block, &memory)
-                .await;
+        let probe =
+            crate::probe::probe_service(&service, &clients, &sem, timeout_ms, check_block, &memory);
+        let state = app.state::<AppState>();
+        let Some(fresh) = unless_new_round(probe, &state.round, round, &mut signal_rx).await else {
+            return; // the new round measures it
+        };
         let landed = land(
             &app,
             &list_id,
             &service_id,
-            Origin { generation, round },
+            Origin {
+                generation,
+                round,
+                in_sweep: false,
+            },
             |cur| match endpoint_only {
                 true => fresh
                     .endpoints
@@ -587,6 +667,10 @@ const WAN_REFRESH: Duration = Duration::from_secs(300);
 /// instead of waiting out the full 5 min cycle.
 const WAN_RETRY: Duration = Duration::from_secs(10);
 
+/// Least time between two probe rounds that a new IP starts. With a proxy or VPN that spreads its
+/// connections over several exits, every lookup can find another IP.
+const IP_ROUND_GAP: Duration = Duration::from_secs(30);
+
 /// How long to wait before the next WAN fetch, given whether the last one succeeded. Pure so it's
 /// unit-testable without an `AppHandle`. Keyed off the *fetch's* outcome, not whether a WAN IP is
 /// cached — a failed refetch must keep retrying fast even if an old IP is still on screen.
@@ -627,6 +711,9 @@ pub fn spawn_wan_task(app: &AppHandle) {
     let mut signal_rx = app.state::<AppState>().probe_now.subscribe();
     tauri::async_runtime::spawn(async move {
         let mut seen = app.state::<AppState>().block_memory.epoch();
+        // A new IP asked for a probe round that `IP_ROUND_GAP` still holds back.
+        let mut round_due = false;
+        let mut last_round: Option<Instant> = None;
         loop {
             drain(&mut signal_rx); // this fetch answers them
             let fetch_started = app.state::<AppState>().block_memory.epoch();
@@ -658,11 +745,17 @@ pub fn spawn_wan_task(app: &AppHandle) {
                     // Only when some service uses the block check: a probe round at once rather
                     // than wait for the timer, so a stale answer does not linger. With no switch on,
                     // an IP change triggers nothing new.
-                    if watching {
-                        let _ = state.probe_now.send(());
-                    }
+                    round_due = watching;
                 }
                 *wan = Some(crate::wan::keep_country(info, wan.as_ref()));
+            }
+            if round_due && last_round.is_none_or(|at| at.elapsed() >= IP_ROUND_GAP) {
+                look_again(&app.state::<AppState>());
+                // Take back our own signal, or it would start the next lookup at once. Only one: a
+                // network change signalled during this lookup must still start one.
+                let _ = signal_rx.try_recv();
+                round_due = false;
+                last_round = Some(Instant::now());
             }
 
             // Put the fresh WAN into the stored snapshot and emit it (under the snapshot lock, so
@@ -679,7 +772,10 @@ pub fn spawn_wan_task(app: &AppHandle) {
 
             // Refresh on schedule; retry sooner after a failed fetch; wake on a "probe now" signal
             // or `wan_now`.
-            let wait = next_wan_delay(last_ok);
+            let mut wait = next_wan_delay(last_ok);
+            if let (true, Some(at)) = (round_due, last_round) {
+                wait = wait.min(IP_ROUND_GAP.saturating_sub(at.elapsed()));
+            }
             let state = app.state::<AppState>();
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
@@ -864,6 +960,7 @@ mod tests {
             country_name: "United States".into(),
             flag_emoji: String::new(),
             checked_at: 0,
+            provider: "ifconfig.me/ip".into(),
         };
         let (a, b) = (wan("1.1.1.1"), wan("2.2.2.2"));
         assert!(
@@ -1074,7 +1171,11 @@ mod tests {
 
     #[test]
     fn a_result_from_before_a_respawn_or_a_new_round_is_dropped() {
-        let at = |generation, round| Origin { generation, round };
+        let at = |generation, round| Origin {
+            generation,
+            round,
+            in_sweep: false,
+        };
         assert_eq!(
             outdated(at(2, 5), at(1, 4)),
             Some(Landing::Dropped),
@@ -1086,6 +1187,20 @@ mod tests {
             "Refresh or a network change"
         );
         assert_eq!(outdated(at(2, 5), at(2, 5)), None);
+    }
+
+    /// A network that changes every few seconds must not restart the round for ever: nothing would
+    /// settle, and an outage in that time would never alert.
+    #[test]
+    fn network_changes_stop_restarting_the_round_after_a_while() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut since = None;
+        assert!(may_repaint(&mut since, at(0)));
+        assert!(may_repaint(&mut since, at(12)) && may_repaint(&mut since, at(24)));
+        assert!(!may_repaint(&mut since, at(36)), "now let it settle");
+        since = None; // `land`: it settled
+        assert!(may_repaint(&mut since, at(48)));
     }
 
     #[test]

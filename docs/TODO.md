@@ -64,6 +64,9 @@
   - [ ] A real VPN, DNS and system proxy change (ADR-0018, ADR-0052).
   - [ ] The login item repair after the app is moved (ADR-0009).
   - [ ] Dialog focus and keyboard reordering in WKWebView.
+  - [ ] The macOS notification question at first launch, and `banner_permission` after Allow, after Don't Allow
+    and with the banner style off (ADR-0007). Only "not asked" and "no app bundle" were run.
+  - [ ] The button that opens Qanary's page in System Settings (ADR-0007).
 - [ ] Favicons: sites hosted inside Iran often have no Google s2 icon, so they show the first letter. Consider a bundled fallback or a per-service icon (ADR-0032).
 - [ ] Bundle id `com.qanary.app` stays. Renaming it orphans every user's config dir unless it ships with a migration and an ADR.
 
@@ -74,8 +77,12 @@
 ## Known limitations
 
 - Block pages that serve valid HTTPS 200 are indistinguishable from "up".
-- PAC files, SOCKS-only proxies and the macOS proxy exceptions are not supported (ADR-0052).
-- Linux and Windows start two probe rounds at launch (ADR-0018).
+- SOCKS-only proxies, PAC files and proxy auto-discovery are not supported: those checks go direct. The IP
+  lookup does not read the macOS proxy exceptions (ADR-0052).
+- Linux and Windows ignore a network change in the first second after launch; the interval timer catches it
+  (ADR-0018).
+- While the network keeps changing, the first result can take about 45 s: 30 s of restarts, then one round
+  (ADR-0014).
 - Below macOS 14 the system can still slow a hidden window, so an alert can come late (ADR-0007).
 - A blocked HTTPS service on a port other than 443 reads "TCP only" (ADR-0021).
 

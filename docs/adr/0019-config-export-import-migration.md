@@ -1,6 +1,6 @@
 # 0019. Versioned config schema + JSON export/import via native file picker
 
-- **Status:** accepted; amended 2026-12-25 (schema 2, import details)
+- **Status:** accepted; amended 2026-12-25 (a changed default without a schema step, import details)
 - **Date:** 2026-06-27
 - **Deciders:** Esi-Abolfazl
 
@@ -32,9 +32,11 @@ New settings added as `#[serde(default)]` fields do **not** need a schema bump â
 the default automatically. A bump + migration step is only needed for structural reshapes
 (renames, field restructuring, type changes) that serde cannot handle on its own.
 
-*Amended 2026-12-25:* `CURRENT_SCHEMA` is 2. A step is also right for a changed default that is already written in
-saved files, because serde fills only missing fields. Step 1â†’2 is the first: it reorders the IP providers,
-and only when the saved list equals the old default exactly (ADR-0002). An edited list keeps its order.
+*Amended 2026-12-25:* a changed default that is already written in saved files also needs code, because serde
+fills only missing fields. It does not need a schema bump: a bump makes every older version refuse the file.
+Such a change is recorded in its own additive flag. The first is `ip_providers_updated`: `store::migrate`
+moves the IP providers to the new order once, and only when the saved list equals the old default exactly
+(ADR-0002). An edited list keeps its order. `CURRENT_SCHEMA` stays 1.
 
 ### 2. Numbered migration runner in `store::migrate`
 
@@ -125,7 +127,7 @@ reset to defaults.
 - The new `schema_version` field is forward-compatible: an old binary silently ignores the
   unknown field; the file still loads (though the migration step won't run). *Amended 2026-12-25:* true only for
   versions from before ADR-0030. A later version moves a file with a newer schema aside and starts from
-  the defaults, so going back from schema 2 to 1.1.1 does that.
+  the defaults. So a schema bump costs a user who goes back their lists, until they restore the file.
 
 ### Negative / accepted trade-offs:
 

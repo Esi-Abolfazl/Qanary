@@ -27,7 +27,7 @@ pub fn flag_emoji(country_code: &str) -> String {
         .collect()
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct IpWhoResponse {
     #[serde(default)]
     success: bool,
@@ -40,14 +40,17 @@ struct IpWhoResponse {
 /// Look up WAN IP by trying providers in order, then geolocate the resolved IP.
 /// Returns `None` only if every provider fails (e.g. fully offline).
 pub async fn fetch_wan(client: &reqwest::Client, providers: &[String]) -> Option<WanInfo> {
-    let ip = resolve_ip(client, providers).await?;
-    Some(geolocate(client, &ip).await.unwrap_or(WanInfo {
-        ip: ip.clone(),
-        country_code: String::new(),
-        country_name: String::new(),
-        flag_emoji: String::new(),
+    let (ip, provider) = resolve_ip(client, providers).await?;
+    // Without an answer the country stays empty.
+    let place = geolocate(client, &ip).await.unwrap_or_default();
+    Some(WanInfo {
+        ip,
+        flag_emoji: flag_emoji(&place.country_code),
+        country_name: place.country,
+        country_code: place.country_code,
         checked_at: now_ms(),
-    }))
+        provider,
+    })
 }
 
 /// Keep the known country when a fresh lookup found the same IP but couldn't geolocate it.
@@ -55,18 +58,20 @@ pub fn keep_country(fresh: WanInfo, prev: Option<&WanInfo>) -> WanInfo {
     match prev {
         Some(p) if fresh.country_code.is_empty() && p.ip == fresh.ip => WanInfo {
             checked_at: fresh.checked_at,
+            provider: fresh.provider,
             ..p.clone()
         },
         _ => fresh,
     }
 }
 
-/// Try each provider in order. Providers are stored without scheme; prepend https://.
-async fn resolve_ip(client: &reqwest::Client, providers: &[String]) -> Option<String> {
+/// Try each provider in order: the IP, and the provider that answered. Providers are stored without
+/// scheme; prepend https://.
+async fn resolve_ip(client: &reqwest::Client, providers: &[String]) -> Option<(String, String)> {
     for host_path in providers {
         let url = format!("https://{host_path}");
         if let Some(ip) = try_provider(client, &url).await {
-            return Some(ip);
+            return Some((ip, host_path.clone()));
         }
     }
     None
@@ -88,19 +93,10 @@ async fn try_provider(client: &reqwest::Client, url: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
-async fn geolocate(client: &reqwest::Client, ip: &str) -> Option<WanInfo> {
+async fn geolocate(client: &reqwest::Client, ip: &str) -> Option<IpWhoResponse> {
     let url = format!("https://ipwho.is/{ip}");
     let resp: IpWhoResponse = client.get(&url).send().await.ok()?.json().await.ok()?;
-    if !resp.success {
-        return None;
-    }
-    Some(WanInfo {
-        flag_emoji: flag_emoji(&resp.country_code),
-        ip: ip.to_string(),
-        country_name: resp.country,
-        country_code: resp.country_code,
-        checked_at: now_ms(),
-    })
+    resp.success.then_some(resp)
 }
 
 #[cfg(test)]

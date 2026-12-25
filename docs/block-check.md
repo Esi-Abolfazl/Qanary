@@ -78,8 +78,8 @@ So switching a VPN on or off makes the first probe after it read each such site 
 until the next change. The WAN lookup that follows the network event finds the new IP but does not clear
 again: the network watcher already did, before the lookup began, so the memory was filled on the new
 route. If the IP changes without a network event, the WAN lookup (every 5 minutes) clears it and,
-**only if some enabled service has the check on**, starts a probe round at once (all services, as a
-Refresh does). The first lookup at launch clears nothing: the memory starts empty. With the check on
+**only if some enabled service has the check on**, probes every service at once, with no Checking paint.
+This happens at most once per 30 s, because some proxies leave from another IP on every connection. The first lookup at launch clears nothing: the memory starts empty. With the check on
 for no service, nothing about probing changes.
 
 **Quick toggles.** The memory has a generation number that every clear bumps. A probe takes it before

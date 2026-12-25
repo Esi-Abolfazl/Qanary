@@ -1,6 +1,6 @@
 # 0007. Critical-List notifications via notification plugin, detected frontend-side
 
-- **Status:** accepted; amended 2026-12-25 (what is compared: ADR-0054; one per-service exception)
+- **Status:** accepted; amended 2026-12-25 (what is compared: ADR-0054; one per-service exception; the macOS permission)
 - **Date:** 2026-06-21
 - **Deciders:** Esi
 
@@ -45,6 +45,10 @@ _Transition_ concept. Two forces shaped the design:
   the user asked by name. It is in memory only.
 - The alerts need the webview's timers while the window is hidden, so the window sets
   `backgroundThrottling` to `disabled` (`tauri.conf.json`). macOS honours it from version 14.
+- **macOS permission** (`banners.rs`). On desktop the plugin always answers "granted", and macOS drops the banners
+  of an app that is not allowed, with no error. So Qanary reads the real permission from
+  `UNUserNotificationCenter` (`banner_permission`) and asks for it at launch while macOS has not asked. Before,
+  the first outage only brought up the question. The banners still go through the plugin.
 
 ## Alternatives considered
 

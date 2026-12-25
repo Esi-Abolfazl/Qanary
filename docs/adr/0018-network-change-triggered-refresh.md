@@ -1,6 +1,6 @@
 # 0018. Network-change-triggered refresh via SCDynamicStore (macOS) + if-watch
 
-- **Status:** accepted; amended 2026-12-25 (DNS and proxy keys, client rebuild, `if-watch` facts)
+- **Status:** accepted; amended 2026-12-25 (DNS and proxy keys, client rebuild, `if-watch` facts, a ceiling on restarts)
 - **Date:** 2026-06-26
 - **Deciders:** Esi-Abolfazl
 
@@ -44,7 +44,10 @@ Add a `netwatch` background module (`src-tauri/src/netwatch.rs`) that fires the 
   changes only. Layer 2 is still needed, for routes, DNS and the proxy. Where this ADR says "~10 s" or
   "polling" about `if-watch`, read it with this correction.
 - `if-watch` first reports every address that is already there. On macOS these events are discarded, so
-  launch probes once. On Linux and Windows they cannot be told from real events, and launch probes twice.
+  launch probes once. On Linux and Windows they cannot be told from real events, so every event in the first
+  second after the watcher starts is ignored (`LISTING`). A real change in that second waits for the timer.
+- When changes keep the snapshot unsettled for 30 s, a further one probes everything but paints no Checking
+  and starts no new round (ADR-0014).
 
 Two detection layers feed the debounce channel:
 

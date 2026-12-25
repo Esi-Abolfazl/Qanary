@@ -25,7 +25,7 @@
 //! per host and IP: the answer, blocked or clear, is remembered (`BlockMemory`) until the IP or the
 //! network changes or the internet drops (ADR-0051).
 
-use crate::clients::Clients;
+use crate::clients::{connecting_to, Clients};
 use crate::models::{
     now_ms, worst_state, BlockCause, Config, EndpointStatus, FailReason, ListStatus, Service,
     ServiceState, ServiceStatus, Severity, Snapshot,
@@ -151,21 +151,19 @@ pub fn verdict(cdn: Option<BlockCause>, remembered: Option<Known>) -> Verdict {
     }
 }
 
-/// Clear the memory the moment the app becomes cut off (the internet dropped); a later
-/// reconnect reads again. `was_cut_off` is the previous state.
+/// Record whether a **settled** snapshot is cut off; `was_cut_off` is the last settled one's.
+/// Clears the memory the moment the app becomes cut off (the internet dropped), so a later
+/// reconnect reads again. True when the internet is back.
 pub fn note_cut_off(
     was_cut_off: &std::sync::atomic::AtomicBool,
     memory: &BlockMemory,
     cut_off: bool,
-) {
-    use std::sync::atomic::Ordering::SeqCst;
-    if cut_off {
-        if !was_cut_off.swap(true, SeqCst) {
-            memory.clear();
-        }
-    } else {
-        was_cut_off.store(false, SeqCst);
+) -> bool {
+    let was = was_cut_off.swap(cut_off, std::sync::atomic::Ordering::SeqCst);
+    if cut_off && !was {
+        memory.clear();
     }
+    was && !cut_off
 }
 
 /// Which CDN, if any, answers with this `server` header. Only these can send a block page we know.
@@ -371,9 +369,11 @@ async fn probe_endpoint(
     // 1. DNS + TCP connect. Start the latency clock here so it covers the full reachability
     //    cost (DNS + TCP + TLS + HTTP), not just the SYN/ACK.
     let started = Instant::now();
-    if proxied.is_none() {
+    let connected = if proxied.is_some() {
+        None
+    } else {
         match connect(&target, port, Duration::from_millis(timeout_ms)).await {
-            Ok(addr) => clients.pin(&target, addr),
+            Ok(addr) => Some(addr),
             Err(reason) => {
                 return Reading {
                     reason: Some(reason),
@@ -381,7 +381,7 @@ async fn probe_endpoint(
                 }
             }
         }
-    }
+    };
     // TCP-connect-only time, used as the fallback latency for Blocked endpoints
     // (where the HTTPS layer never answers, so a full-path number is meaningless).
     let tcp_ms = started.elapsed().as_millis() as u64;
@@ -395,7 +395,7 @@ async fn probe_endpoint(
 
     // 2. Does the HTTPS layer answer? Any response (even 4xx/5xx) counts as Up.
     let client = proxied.unwrap_or(&clients.direct);
-    let head = client.head(&url).send().await;
+    let head = connecting_to(connected, client.head(&url).send()).await;
     // Taken here, not after the block check: a block-page GET must not inflate the HEAD's latency.
     let head_ms = started.elapsed().as_millis() as u64;
     // Opt-in: a 403 from a known CDN may be its block page (the server answered, but refused us).
@@ -411,7 +411,7 @@ async fn probe_endpoint(
             match verdict(cdn, b.memory.get(host, port)) {
                 Verdict::Blocked(c) => Some(c),
                 Verdict::Read => {
-                    let read = block_page_cause(client, &url).await;
+                    let read = connecting_to(connected, block_page_cause(client, &url)).await;
                     eprintln!("blockcheck: read {host}:{port} -> {read:?}"); // observable for manual tests
                     match read {
                         Ok(found) => {
@@ -1060,6 +1060,7 @@ mod tests {
             country_sound: false,
             use_system_proxy: true,
             site_icons: true,
+            ip_providers_updated: true,
             last_changelog_version: None,
         };
         let lists = checking_lists(&config);

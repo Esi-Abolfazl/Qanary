@@ -7,6 +7,7 @@
 
 #[cfg(target_os = "macos")]
 mod app_menu;
+mod banners;
 mod clients;
 mod commands;
 mod models;
@@ -62,6 +63,17 @@ pub fn emit_checking(app: &tauri::AppHandle) {
         *guard = Some(snapshot);
     }
     tray::update_icon(app);
+}
+
+/// Push whether the checks go through the system proxy, keeping every probe status. For a network
+/// change that doesn't paint Checking.
+pub fn emit_route(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let mut guard = state.snapshot.lock().unwrap();
+    if let Some(snap) = guard.as_mut() {
+        snap.via_proxy = state.clients.lock().unwrap().via_proxy();
+        let _ = app.emit(EVENT_STATUS, &*snap);
+    }
 }
 
 /// Apply the config's presentation (order, collapse, name, icon, criticality) to the live snapshot
@@ -130,6 +142,8 @@ pub fn run() {
                 tasks: Mutex::new(Vec::new()),
                 generation: std::sync::atomic::AtomicU64::new(0),
                 round: std::sync::atomic::AtomicU64::new(0),
+                sweep: std::sync::atomic::AtomicU64::new(0),
+                network_unsettled_since: Mutex::new(None),
                 block_memory: probe::BlockMemory::default(),
                 was_cut_off: std::sync::atomic::AtomicBool::new(false),
                 wan_now: tokio::sync::Notify::new(),
@@ -164,6 +178,8 @@ pub fn run() {
 
             // Spawn the network-change watcher: fires probe_now on wifi/ethernet/VPN changes.
             netwatch::spawn_netwatch_task(app.handle());
+
+            banners::ask_once();
 
             // Release only: a dev build must not make itself the login item.
             #[cfg(all(target_os = "macos", not(debug_assertions)))]
@@ -207,6 +223,8 @@ pub fn run() {
             commands::import_config,
             commands::take_load_warning,
             commands::restart_app,
+            banners::banner_permission,
+            banners::open_notification_settings,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

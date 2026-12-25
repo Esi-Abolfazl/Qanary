@@ -52,10 +52,23 @@ pub fn refresh_now(app: AppHandle) {
 /// The same round for the network watcher. The network changed (a VPN on or off, a new Wi-Fi, the
 /// system proxy), so the clients are rebuilt for it. The IP may differ too: forget what was read
 /// about block pages, and the round reads them again.
+///
+/// When changes keep coming (a VPN client that reconnects in a loop), the round is not restarted for
+/// ever: past `may_repaint`'s limit the services are only probed again, so the round can finish.
 pub fn refresh_in_background(app: &AppHandle) {
     crate::clients::rebuild(app);
-    app.state::<AppState>().block_memory.clear();
-    probe_all(app);
+    let state = app.state::<AppState>();
+    state.block_memory.clear();
+    let repaint = crate::scheduler::may_repaint(
+        &mut state.network_unsettled_since.lock().unwrap(),
+        std::time::Instant::now(),
+    );
+    if repaint {
+        probe_all(app);
+    } else {
+        crate::emit_route(app);
+        crate::scheduler::look_again(&state);
+    }
 }
 
 fn probe_all(app: &AppHandle) {
@@ -660,7 +673,7 @@ pub async fn restart_app(app: AppHandle) -> Result<(), String> {
 }
 
 /// The `.app` this process runs from. `None` for a dev build and on other systems.
-fn app_bundle() -> Option<std::path::PathBuf> {
+pub fn app_bundle() -> Option<std::path::PathBuf> {
     // Qanary.app/Contents/MacOS/qanary
     let exe = std::env::current_exe().ok()?;
     let bundle = exe.ancestors().nth(3)?;

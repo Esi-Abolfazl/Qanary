@@ -7,9 +7,9 @@ use crate::state::AppState;
 use hyper_util::client::proxy::matcher::Matcher;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::Policy;
-use std::collections::HashMap;
+use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
@@ -36,7 +36,6 @@ pub struct Clients {
     exceptions: Arc<Exceptions>,
     /// The WAN lookup; follows redirects (IP providers may redirect). Doesn't read `exceptions`.
     pub wan: reqwest::Client,
-    pinned: Pinned,
 }
 
 impl Clients {
@@ -45,12 +44,10 @@ impl Clients {
         let any_https = "https://example.com/".parse().expect("a valid URL");
         let use_proxy = use_system_proxy && matcher.intercept(&any_https).is_some();
 
-        let pinned = Pinned::default();
         let probe = || http().redirect(Policy::none());
         // Side by side: each build reads the keychain's roots, over 100 ms on macOS.
         let (direct, proxied, wan) = std::thread::scope(|s| {
-            let direct =
-                s.spawn(|| build(|| probe().no_proxy().dns_resolver(Arc::new(pinned.clone()))));
+            let direct = s.spawn(|| build(|| probe().no_proxy().dns_resolver(Arc::new(Pinned))));
             let proxied = s.spawn(|| use_proxy.then(|| build(probe)).transpose());
             let wan = build(|| if use_proxy { http() } else { http().no_proxy() });
             (
@@ -64,7 +61,6 @@ impl Clients {
             proxied: proxied?.map(|c| (c, Arc::new(matcher))),
             exceptions: Arc::new(Exceptions::from_system()),
             wan: wan?,
-            pinned,
         })
     }
 
@@ -79,19 +75,6 @@ impl Clients {
         let url = url.parse().ok()?;
         matcher.intercept(&url)?;
         (!self.exceptions.contains(url.host()?)).then_some(client)
-    }
-
-    /// Send the next direct request for `host` to the address whose TCP connect just worked.
-    /// Without this, reqwest resolves again and can spend its whole timeout on a dead address.
-    pub fn pin(&self, host: &str, mut addr: SocketAddr) {
-        // Port 0 = "use the URL's port". A real one would override it, and send the check of
-        // `host:443` to `host:8443` when a service watches both.
-        addr.set_port(0);
-        self.pinned
-            .0
-            .lock()
-            .unwrap()
-            .insert(host.to_ascii_lowercase(), addr);
     }
 }
 
@@ -221,13 +204,27 @@ fn build(make: impl Fn() -> reqwest::ClientBuilder) -> reqwest::Result<reqwest::
         .or_else(|_| make().tls_built_in_native_certs(false).build())
 }
 
-/// Resolver for the direct client: the pinned address when there is one, else the system's DNS.
-#[derive(Clone, Default)]
-struct Pinned(Arc<Mutex<HashMap<String, SocketAddr>>>);
+tokio::task_local! {
+    /// Where the request being sent must connect. A task-local is a variable that exists only while
+    /// one future runs, so each check has its own and nothing is left behind.
+    static CONNECT_TO: Option<SocketAddr>;
+}
+
+/// Run `request` (a direct one) so that it connects to `addr`, the address whose TCP connect just
+/// worked. Without this, reqwest resolves again and can spend its whole timeout on a dead address.
+/// `None` for a proxied request, which leaves the route to the proxy.
+pub async fn connecting_to<F: Future>(addr: Option<SocketAddr>, request: F) -> F::Output {
+    CONNECT_TO.scope(addr, request).await
+}
+
+/// Resolver for the direct client: the address from `connecting_to`, else the system's DNS.
+struct Pinned;
 
 impl Resolve for Pinned {
     fn resolve(&self, name: Name) -> Resolving {
-        let pinned = self.0.lock().unwrap().get(name.as_str()).copied();
+        // reqwest calls this inside the request's own future, because the clients keep no idle
+        // connections (`http`). With a pool it could connect in a separate task, without the value.
+        let pinned = CONNECT_TO.try_with(|addr| *addr).ok().flatten();
         Box::pin(async move {
             let addrs: Vec<SocketAddr> = match pinned {
                 Some(addr) => vec![addr],
