@@ -15,7 +15,7 @@ making this a low-infrastructure choice that fits the project's stage.
 
 ## Decision
 
-Use `tauri-apps/tauri-action@v0` triggered on `push: tags: v*` to build macOS aarch64 +
+Use `tauri-apps/tauri-action@v1` triggered on `push: tags: v*` to build macOS aarch64 +
 x86_64 binaries, sign them with a minisign keypair stored in GitHub Secrets, and publish
 them as a non-draft GitHub Release. The release includes `.dmg` installers, `.app.tar.gz`
 updater bundles with `.sig` files, and a `latest.json` manifest at a stable URL.
