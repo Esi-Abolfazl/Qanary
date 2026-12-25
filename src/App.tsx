@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import "./App.css";
 import * as api from "./api";
-import type { ChangelogEntry } from "./api";
+import type { BannerPermission, ChangelogEntry } from "./api";
 import type { Config, ListStatus, Service, ServiceDelta, ServiceDraft, Snapshot } from "./types";
 import { StatusHero } from "./components/StatusHero";
 import { HeroMenu } from "./components/HeroMenu";
@@ -18,9 +18,11 @@ import { RecentChanges } from "./components/RecentChanges";
 import { useNow } from "./components/useNow";
 import { checkForUpdate, downloadUpdate, installAndRelaunch, installUpdate } from "./update";
 import { nextUpdatePhase } from "./utils/updateCheck";
-import { fireBatch, observe, owedAlerts, type Told } from "./utils/alerts";
+import { alertGap, type AlertGap } from "./utils/alertGap";
+import { awaitsProof, fireBatch, observe, owedAlerts, type Armed, type Told } from "./utils/alerts";
 import { record, type History } from "./utils/history";
-import { isSettled } from "./utils/status";
+import { outageSeenAt } from "./utils/outageText";
+import { isSettled, isUnreachable } from "./utils/status";
 import { mergeDelta } from "./utils/mergeDelta";
 import { LIST_EDGE_PX, LIST_GAP_PX, LIST_MAX_PX, columnCount, toColumns } from "./utils/listColumns";
 import {
@@ -48,7 +50,8 @@ import { CSS } from "@dnd-kit/utilities";
 // timeout (the HTTPS step has its own 5s), so a straggler can land later than this; that's
 // harmless because a round's snapshot only settles once its last probe lands, and unsettled
 // snapshots are never diffed (ADR-0029). ALERT_MAX_MS caps a batch that keeps re-arming, so an
-// alert can never be starved indefinitely.
+// alert can never be starved indefinitely. An outage message that would name what still works waits up
+// to that same cap for a reading that proves it.
 const ALERT_QUIET_PAD_MS = 1000;
 const ALERT_MAX_MS = 12_000;
 // Fallback quiet base when config hasn't loaded yet — matches the backend default timeout.
@@ -78,6 +81,9 @@ const WAKE_GAP_MS = 20_000;
 // ponytail: fixed cap rather than a configurable one. Upgrade path: derive it from observed
 // post-wake recovery times only if real machines are shown to need longer.
 const WAKE_GRACE_MAX_MS = 20_000;
+
+/** The kind of alert gap the user dismissed on the main window. */
+const GAP_KEY = "qanary-alert-gap-dismissed";
 
 type ModalState =
   | null
@@ -182,19 +188,23 @@ function App() {
     configRef.current = c;
     setConfigState(c);
     const ids = new Set(c.lists.flatMap((l) => l.services.map((s) => s.id)));
-    setArmed([...armedRef.current].filter((id) => ids.has(id))); // a deleted service can't come back
+    disarm((id) => !ids.has(id)); // a deleted service can't come back
   }
 
   // Services the user asked about ("Tell me when it's back"). One shot each, in memory only.
   const [armed, setArmedState] = useState<ReadonlySet<string>>(new Set());
-  const armedRef = useRef(armed);
-  function setArmed(ids: string[]) {
-    armedRef.current = new Set(ids);
-    setArmedState(armedRef.current);
+  const armedRef = useRef<Armed>(new Map());
+  function setArmed(next: Armed) {
+    armedRef.current = next;
+    setArmedState(new Set(next.keys()));
+  }
+  function disarm(gone: (id: string) => boolean) {
+    setArmed(new Map([...armedRef.current].filter(([id]) => !gone(id))));
   }
   function toggleArmed(id: string) {
-    const ids = [...armedRef.current];
-    setArmed(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+    if (armedRef.current.has(id)) return disarm((x) => x === id);
+    const service = measuredRef.current?.lists.flatMap((l) => l.services).find((s) => s.id === id);
+    setArmed(new Map(armedRef.current).set(id, !!service && isUnreachable(service)));
   }
 
   // Recent changes and the "Down for 12 min" timers, fed the same settled snapshots as the alerts.
@@ -204,6 +214,41 @@ function App() {
     historyRef.current = h;
     setHistoryState(h);
   }
+
+  // The last settled snapshot shown, inside a grace window too, and whether a round began since.
+  const measuredRef = useRef<Snapshot | null>(null);
+  const roundSinceMeasuredRef = useRef(true); // the first one ends the launch round
+  // When the newest list outage was seen (see outageSeenAt): what "still works" must be newer than.
+  const [outageAt, setOutageAtState] = useState(0);
+  const outageAtRef = useRef(0);
+  function noteOutage(s: Snapshot) {
+    const wasDown = new Set(measuredRef.current?.lists.filter((l) => l.all_down).map((l) => l.id));
+    const down = s.lists.filter((l) => l.all_down && !wasDown.has(l.id));
+    if (down.length > 0) {
+      outageAtRef.current = outageSeenAt(down, s, roundSinceMeasuredRef.current);
+      setOutageAtState(outageAtRef.current);
+    }
+    measuredRef.current = s;
+    roundSinceMeasuredRef.current = false;
+  }
+
+  // Whether macOS shows our banners. null = not read yet.
+  const [banners, setBanners] = useState<BannerPermission | null>(null);
+  const readBanners = () => {
+    api.bannerPermission().then(setBanners, () => setBanners((b) => b ?? "unknown"));
+  };
+  const [dismissedGap, setDismissedGap] = useState(() => localStorage.getItem(GAP_KEY));
+  function dismissGap(fix: AlertGap["fix"] | null) {
+    if (fix) localStorage.setItem(GAP_KEY, fix);
+    else localStorage.removeItem(GAP_KEY);
+    setDismissedGap(fix);
+  }
+  const gap = config && banners && alertGap(config, config.lists.some((l) => l.critical), banners);
+  // A dismissed gap that closed is news again when it reopens.
+  const gapClosed = !!config && !!banners && !!dismissedGap && gap?.fix !== dismissedGap;
+  useEffect(() => {
+    if (gapClosed) dismissGap(null);
+  }, [gapClosed]);
 
   // App is the only owner of update state (the hero button and Settings both render it), so two
   // views can't hold two answers (audit A12). The refs mirror it synchronously for callbacks: a
@@ -228,6 +273,8 @@ function App() {
   // What the open batch would say, to tell a change from a repeat, and its flush timer.
   const owedKeyRef = useRef("");
   const timerRef = useRef<number | null>(null);
+  // The open batch is held for a reading that proves what still works.
+  const awaitsProofRef = useRef(false);
   // When the open batch started (ms), for the ALERT_MAX_MS cap. null = no batch open.
   const batchStartRef = useRef<number | null>(null);
   // Wall-clock time of the last change that armed the batch. Read only to spot a batch that
@@ -235,11 +282,12 @@ function App() {
   const lastArmedAtRef = useRef(0);
   // Wall-clock and monotonic time the process was last seen running (see detectWake).
   const lastTickRef = useRef({ wall: Date.now(), mono: performance.now() });
-  // While non-null, the deadline (ms) of the open post-wake grace window: snapshots repaint but
-  // are not diffed, and the baseline stays at the pre-sleep state.
+  // While non-null, the deadline (ms) of the open grace window (after a wake or the launch):
+  // snapshots repaint but are not diffed, and the baseline stays at the pre-sleep state.
   const wakeGraceUntilRef = useRef<number | null>(null);
-  // A round has started since the wake. Until then a settled snapshot is a pre-sleep reading.
-  const roundSinceWakeRef = useRef(false);
+  // A round has started since the wake. Until then a settled snapshot is a pre-sleep reading. At
+  // launch every reading is new.
+  const roundSinceWakeRef = useRef(true);
   const graceTimerRef = useRef<number | null>(null);
 
   /**
@@ -257,24 +305,26 @@ function App() {
     return true;
   }
 
-  // (Re-)arm the flush timer. Called whenever what is owed changes, so each change pushes
-  // the flush out by another quiet period — up to the hard cap measured from batch start.
-  function armFlush() {
+  // (Re-)arm the flush timer. A change of what is owed pushes the flush out by another quiet
+  // period, and an unproven "still works" holds it, both up to the hard cap from batch start.
+  function armFlush(changed: boolean, awaits: boolean) {
     const now = Date.now();
     const quiet = (configRef.current?.timeout_ms ?? DEFAULT_TIMEOUT_MS) + ALERT_QUIET_PAD_MS;
-    // A live batch always flushes within `quiet` of its last change, so a longer gap proves the
-    // timer never ran — the webview was suspended (system sleep / App Nap). Its batch start is
-    // now that whole suspension old on the wall clock, which drives ALERT_MAX_MS negative and
-    // collapses the delay to 0ms. Treat it as a fresh batch instead.
-    if (batchStartRef.current !== null && now - lastArmedAtRef.current > quiet) {
-      batchStartRef.current = null;
+    if (changed) {
+      // A live batch always flushes within `quiet` of its last change (a held one within the cap),
+      // so a longer gap proves the timer never ran: the webview was suspended (system sleep / App
+      // Nap). Its batch start is now that whole suspension old on the wall clock, which drives
+      // ALERT_MAX_MS negative and collapses the delay to 0ms. Treat it as a fresh batch instead.
+      const longest = awaitsProofRef.current ? ALERT_MAX_MS : quiet;
+      if (now - lastArmedAtRef.current > longest) batchStartRef.current = null;
+      lastArmedAtRef.current = now;
     }
-    lastArmedAtRef.current = now;
-    if (batchStartRef.current === null) batchStartRef.current = now;
-    const elapsed = now - batchStartRef.current;
-    const delay = Math.max(0, Math.min(quiet, ALERT_MAX_MS - elapsed));
+    batchStartRef.current ??= now;
+    awaitsProofRef.current = awaits;
+    const cap = batchStartRef.current + ALERT_MAX_MS;
+    const due = awaits ? cap : Math.min(lastArmedAtRef.current + quiet, cap);
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(flushAlerts, delay);
+    timerRef.current = window.setTimeout(flushAlerts, Math.max(0, due - now));
   }
 
   /** Open, extend or drop the alert batch to match what the user is owed right now. */
@@ -290,13 +340,15 @@ function App() {
       return;
     }
     const key = JSON.stringify(owed);
-    if (timerRef.current !== null && key === owedKeyRef.current) return;
+    const awaits = awaitsProof(owed, base, configRef.current, outageAtRef.current);
+    const changed = timerRef.current === null || key !== owedKeyRef.current;
+    if (!changed && awaits === awaitsProofRef.current) return;
     owedKeyRef.current = key;
-    armFlush();
+    armFlush(changed, awaits);
   }
 
   /**
-   * Close the post-wake grace window with one comparison of the settled state the user is now
+   * Close the grace window with one comparison of the settled state the user is now
    * looking at against what they were last told. That also pays out a batch the sleep interrupted:
    * what it owed is still untold. If a round is in flight, its settling makes the comparison.
    */
@@ -315,6 +367,11 @@ function App() {
     timerRef.current = null;
     batchStartRef.current = null;
     roundSinceWakeRef.current = false;
+    openGrace();
+    api.refreshNow().catch(() => {}); // the scheduled probes still run
+  }
+
+  function openGrace() {
     const deadline = Date.now() + WAKE_GRACE_MAX_MS;
     wakeGraceUntilRef.current = deadline;
     // The window must close even if no further snapshot arrives until the next probe interval.
@@ -323,7 +380,6 @@ function App() {
       if (wakeGraceUntilRef.current !== deadline) return;
       endWakeGrace(prevSnapshotRef.current);
     }, WAKE_GRACE_MAX_MS);
-    api.refreshNow().catch(() => {}); // the scheduled probes still run
   }
 
   function flushAlerts() {
@@ -339,29 +395,31 @@ function App() {
       baselineRef.current,
       armedRef.current,
       configRef.current,
+      outageAtRef.current,
     );
     toldRef.current = told;
-    if (back.length > 0) setArmed([...armedRef.current].filter((id) => !back.includes(id)));
+    if (back.length > 0) disarm((id) => back.includes(id));
   }
 
-  /** A settled snapshot outside the wake grace: the new baseline for the alerts and the history. */
+  /** A settled snapshot outside the grace window: the new baseline for the alerts and the history. */
   function takeSettled(s: Snapshot) {
+    toldRef.current = observe(toldRef.current, s, baselineRef.current);
     baselineRef.current = s;
-    toldRef.current = observe(toldRef.current, s);
     setHistory(record(historyRef.current, s, Date.now()));
     scheduleAlerts();
   }
 
   function handleSnapshot(s: Snapshot) {
     detectWake();
-    if (!s.settled) roundSinceWakeRef.current = true;
+    if (!s.settled) roundSinceWakeRef.current = roundSinceMeasuredRef.current = true;
     if (isSettled(s)) {
+      noteOutage(s);
       const graceUntil = wakeGraceUntilRef.current;
       if (graceUntil === null) {
         takeSettled(s);
       } else if ((roundSinceWakeRef.current && !s.cut_off) || Date.now() >= graceUntil) {
         // The network proved itself, or the window ran out. Either way this is the settled
-        // state the one post-wake comparison should describe.
+        // state the one comparison after a wake, or the silent start, should describe.
         endWakeGrace(s);
       }
       // Otherwise: still inside the window — repaint only, baseline untouched.
@@ -426,6 +484,11 @@ function App() {
   }
 
   useEffect(() => {
+    // Started at login, the app can be up before the Wi-Fi is: hold the baseline like after a wake,
+    // or the network coming up would read as the end of an outage nobody was told about.
+    openGrace();
+    readBanners();
+    window.addEventListener("focus", readBanners); // the user may come from System Settings
     // The startup update check waits for the config: it decides whether to auto-install.
     api.getConfig().then(setConfig, report).finally(backgroundUpdateCheck);
     api.takeLoadWarning().then((w) => w && setNotice(w));
@@ -488,6 +551,7 @@ function App() {
       if (updateRetryRef.current !== null) window.clearTimeout(updateRetryRef.current);
       window.clearInterval(heartbeatId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", readBanners);
     };
   }, []);
 
@@ -649,6 +713,7 @@ function App() {
     >
       <StatusHero
         snapshot={snapshot}
+        outageAt={outageAt}
         now={now}
         icon={config?.status_icon ?? "pulse"}
         onRefresh={api.refreshNow}
@@ -673,6 +738,25 @@ function App() {
           <Icon name="alert" size={18} />
           <span>{notice}</span>
           <button className="notice-close" aria-label="Dismiss" onClick={() => setNotice(null)}>
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+      )}
+      {/* Settings shows the "list" gap: having no critical list can be a choice. */}
+      {!notice && gap && gap.fix !== "list" && gap.fix !== dismissedGap && (
+        <div className="notice" role="status">
+          <Icon name="alert" size={18} />
+          <span>{gap.text}</span>
+          {gap.fix === "macos" ? (
+            <button className="link-btn" onClick={() => api.openNotificationSettings().catch(report)}>
+              Open System Settings
+            </button>
+          ) : (
+            <button className="link-btn" onClick={() => setModal({ kind: "settings" })}>
+              Open Settings
+            </button>
+          )}
+          <button className="notice-close" aria-label="Dismiss" onClick={() => dismissGap(gap.fix)}>
             <Icon name="x" size={16} />
           </button>
         </div>
@@ -811,6 +895,7 @@ function App() {
 
       <Settings
         config={config}
+        banners={banners ?? "unknown"}
         open={modal?.kind === "settings"}
         onClose={() => setModal(null)}
         onSave={(patch) => api.updateSettings(patch).then(setConfig)}
