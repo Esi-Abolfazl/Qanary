@@ -1,6 +1,6 @@
 # 0014. Per-Service probe tasks with Status deltas
 
-- **Status:** accepted; amended 2026-12-25 (no failure backoff, a confirm probe)
+- **Status:** accepted; amended 2026-12-25 (no failure backoff, a confirm probe, cancelled probes, a 30 s ceiling)
 - **Date:** 2026-06-25
 - **Deciders:**
 
@@ -61,7 +61,17 @@ drops it before emitting.
 
 - **No failure backoff.** A failing Service is the one the user waits for, and an outage can end with
   no network event on this computer. The backoff hid a recovery for up to 120 s.
-- **Cut off clears:** one "probe now" signal re-checks everything, with no Checking paint.
+- **Sweep** (`look_again`): one "probe now" signal re-checks everything, with no Checking paint and in the
+  same round. It is sent when a settled snapshot is no longer cut off, compared with the last settled one, so
+  a Checking paint in between does not hide it. It is also sent when a List's `all_down` turns true outside
+  a round: what the other Lists show can be minutes old, and the alert must know if they still work. A
+  List that goes down because of a sweep's own result sends no second one.
+- **Cancelled probes.** A new round (Refresh, a network change) stops the probes of the old one, one-off
+  checks included. Their results were dropped anyway, but they held the shared permits until they timed out.
+  A sweep does not cancel a running probe. The Service is probed again after it.
+- **30 s ceiling.** Network changes can keep a snapshot unsettled, and nothing alerts before it settles.
+  After 30 s of that, a further network change sends a sweep and starts no new round
+  (`may_repaint`), so the round can finish. A Refresh by the user always starts a new round.
 - **Confirm probe.** When a scheduled probe fails an Endpoint that is shown as working, the task waits
   2 s (`CONFIRM_DELAY`), probes again, and publishes only the second result. There is no confirm when the
   Endpoint shows Checking (launch, Refresh, network change, one-off check): nothing would flip, and the

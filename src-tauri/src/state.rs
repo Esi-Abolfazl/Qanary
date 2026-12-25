@@ -5,15 +5,16 @@
 //! *before* awaiting, so the locks are never held across an `.await`. (`commands::commit` holds
 //! the config lock across a blocking file save on purpose, so disk order = memory order.)
 //!
-//! Lock order, outermost first: the tray's icon lock, `snapshot`, `clients`, `config`. `wan` and
-//! the block memory are taken inside `snapshot` too, never around it. Whoever holds one of these
-//! may only take a later one.
+//! Lock order, outermost first: the tray's icon lock, `snapshot`, `clients`, `config`. `wan`, the
+//! block memory and `network_unsettled_since` are taken inside `snapshot` too, never around it.
+//! Whoever holds one of these may only take a later one.
 
 use crate::clients::Clients;
 use crate::models::{Config, Snapshot, WanInfo};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::{broadcast, Notify, Semaphore};
 
@@ -45,10 +46,17 @@ pub struct AppState {
     /// probe started in an older round describes the network from before a Refresh or a network
     /// change, so it is dropped.
     pub round: AtomicU64,
+    /// Bumped by every `scheduler::look_again`: a "probe now" with no Checking paint, so with no new
+    /// round. A Service probe task compares it to know which sweep its result answers.
+    pub sweep: AtomicU64,
+    /// When network changes began to keep the snapshot unsettled; `None` once it has settled. Caps
+    /// how long they can restart the round (`scheduler::may_repaint`).
+    pub network_unsettled_since: Mutex<Option<Instant>>,
     /// Sites known to block this IP (ADR-0051). Cleared when the IP or the network changes or the
     /// internet drops, so a block is asked about once, not on every refresh.
     pub block_memory: crate::probe::BlockMemory,
-    /// Whether the last snapshot was cut off; the memory is cleared on the way in.
+    /// Whether the last settled snapshot was cut off, so a Checking paint in between doesn't hide
+    /// that the internet came back (`probe::note_cut_off`).
     pub was_cut_off: AtomicBool,
     /// Wakes the WAN task early: the IP providers or the proxy setting changed, or a list went
     /// down or came back (a VPN on the router can change the IP with no local network event).

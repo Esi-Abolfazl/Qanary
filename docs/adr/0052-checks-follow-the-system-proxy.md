@@ -13,6 +13,8 @@ proxy, but Qanary connected directly: it showed a working site as Blocked, and t
 
 - `use_system_proxy` (Settings, default on) sends the HTTPS checks on port 443 and the WAN lookup
   through the system proxy. Wildcards and other ports stay direct.
+- A host that the macOS proxy settings leave out goes direct, as in the browser: the exceptions list and
+  "Exclude simple hostnames". `clients.rs` reads them, because the proxy library does not.
 - A proxied check has no TCP step, because a direct connect says nothing about the proxy's route. An
   answer is `up`. Any failure is `down` with the reason `proxy`, never `blocked`: the proxy hides
   where it failed. Exception: a CDN block page read through the proxy stays `blocked` (ADR-0051).
@@ -32,9 +34,10 @@ proxy, but Qanary connected directly: it showed a working site as Blocked, and t
 
 **Negative / accepted trade-offs:**
 
-- SOCKS-only proxies, PAC files and auto-discovery are not seen: those checks go direct.
-- The macOS list of proxy exceptions is not read. A LAN host on port 443 goes to the proxy, and can read
-  `down`.
+- SOCKS-only proxies, PAC files and auto-discovery are not supported: those checks go direct, and can
+  differ from the browser. The app does not detect such a setup. The README and Settings state the limit.
+- The WAN lookup does not read the exceptions. An IP provider on the exceptions list still goes through the
+  proxy.
 - A filtered site and a broken proxy both read `down`.
 - Proxy environment variables come before the macOS settings. On Linux only they count. Only macOS
   reports a proxy change while Qanary runs.

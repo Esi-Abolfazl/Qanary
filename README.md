@@ -15,7 +15,7 @@ Desktop connectivity monitor. Traffic-light status for whether your machine can 
 
 | Severity  | When                                     |
 | --------- | ---------------------------------------- |
-| 🟢 Green  | Everything reachable                     |
+| 🟢 Green  | No list is fully unreachable             |
 | 🟠 Orange | A non-critical list is fully unreachable |
 | 🔴 Red    | A critical list is fully unreachable     |
 
@@ -32,6 +32,7 @@ Seeded defaults: **Global** list is critical (red alarm), **Iran** list is non-c
 - Lists sit **side by side** when the window is wide enough.
 - **Mac shortcuts**: ⌘N new list, ⇧⌘O edit order, ⌘, Settings, ⌘R refresh.
 - Native **desktop notifications** on critical-list status transitions — fully down, recovery, fully blocked, and total loss of connectivity (with optional sound, at your chosen volume). One alert per check round, at the worst thing found.
+- **Recent changes**, in the ☰ menu: what went down or came back since you opened Qanary. It is kept in memory only, never saved.
 - **Launch at login** and **Hide Dock icon** (macOS) for menu-bar-only operation — both in **Settings**.
 - **Dark / light theme** following the system, with a manual override in **Settings**.
 
@@ -44,6 +45,8 @@ To edit a list: tap `⋯` next to the list name → **Edit**.
 ## Notifications
 
 Qanary sends a native desktop notification when a **critical** list changes state — fully down (`up → down`) and again on recovery (`down → up`). Each can carry a sound. These alerts watch only critical lists, so mark a list **Critical** to start receiving them. The **Down or offline** and **Back up** rows in **Settings** turn each notification and sound on or off.
+
+**macOS permission.** At its first launch Qanary asks macOS to allow notifications. If you said no, macOS shows no banner. Allow them in **System Settings → Notifications → Qanary**.
 
 There are more alerts:
 
@@ -83,7 +86,7 @@ Every outside party sees your IP address, like any server you connect to. It als
 | Google favicons (`google.com` and `gstatic.com`) | The hostname of each service, to fetch its icon. You can turn this off with **Load site icons from Google** in **Settings**. Where Google is filtered, rows show no icon. |
 | GitHub | A request for the latest version, and the download of an update. |
 
-**System proxy (macOS).** If a system proxy is on, Qanary uses it for HTTPS checks on port 443 and for the IP lookup. A service that does not answer through the proxy shows as down, not blocked. Other ports and wildcards connect directly. So does a host that your proxy settings leave out ("Bypass proxy settings for these Hosts & Domains" and "Exclude simple hostnames"). The IP lookup does not read those exceptions. PAC files are not supported. You can turn this off with **Use the system proxy** in **Settings**.
+**System proxy (macOS).** If a system proxy is on, Qanary uses it for HTTPS checks on port 443 and for the IP lookup. A service that does not answer through the proxy shows as down, not blocked. Other ports and wildcards connect directly. So does a host that your proxy settings leave out ("Bypass proxy settings for these Hosts & Domains" and "Exclude simple hostnames"). The IP lookup does not read those exceptions. SOCKS proxies and automatic proxy configuration (PAC files, auto-discovery) are not supported: with only one of those set, checks go direct and can differ from your browser. You can turn this off with **Use the system proxy** in **Settings**.
 
 **Certificates.** Checks trust the built-in root certificates and those in the macOS keychain. So a network that inspects TLS with a certificate you installed does not read as offline.
 
@@ -115,7 +118,7 @@ Requires Node, Rust (rustup), and Xcode CLT on mac.
 
 Prebuilt apps are on the [Releases page](https://github.com/Esi-Abolfazl/Qanary/releases).
 
-**macOS requirement:** macOS 12 or later with Safari 17.5 or later. On macOS 12 and 13, install the latest Safari update.
+**macOS version:** Made for macOS 12 or later. On older versions it runs, but some colours are wrong. On macOS 12 and 13, install the latest Safari update: the colours need Safari 17.5.
 
 > **First launch (macOS):** the app is not signed with an Apple certificate, so Gatekeeper may block it. Run:
 >

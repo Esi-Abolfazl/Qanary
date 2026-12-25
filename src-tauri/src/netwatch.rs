@@ -102,6 +102,10 @@ fn spawn_debounce_loop(app: AppHandle, mut rx: mpsc::Receiver<()>) {
 
 // ── if-watch watcher (all platforms) ─────────────────────────────────────────
 
+/// Linux and Windows: events this soon after the start are the list of addresses that are already
+/// there, not a change. Short, because a real change in it waits for the interval timer.
+const LISTING: Duration = Duration::from_secs(1);
+
 /// Drive the `if-watch` interface-event stream and forward each event into the debounce channel.
 ///
 /// Uses `if_watch::tokio::IfWatcher`, which implements `futures_core::Stream<Item = io::Result<IfEvent>>`.
@@ -124,14 +128,17 @@ fn spawn_ifwatch_watcher(tx: mpsc::Sender<()>) {
 
         // The macOS backend queues an event for every address that is already there. Launch probes
         // everything anyway, so they are not a change. Linux and Windows list theirs only once
-        // polled, mixed with real events, so there this count is 0 and launch still probes twice.
+        // polled, mixed with real events, so there this count is 0 and `LISTING` covers them.
         let already_there = watcher.iter().count();
         for _ in 0..already_there {
             watcher.next().await;
         }
 
+        let started = std::time::Instant::now();
+
         loop {
             match watcher.next().await {
+                Some(Ok(_)) if cfg!(not(target_os = "macos")) && started.elapsed() < LISTING => {}
                 Some(Ok(_event)) => {
                     // Forward the interface-change event into the debounce channel.
                     if tx.send(()).await.is_err() {

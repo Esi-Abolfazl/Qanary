@@ -49,3 +49,7 @@ futures-util = "0.3"
 system-configuration = "0.7"
 # CFRunLoop, CFString, CFArray: used with system_configuration in netwatch.rs and clients.rs.
 core-foundation = "0.9"
+# Whether macOS shows Qanary's banners, and the one question that allows them (banners.rs).
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotificationSettings", "UNUserNotificationCenter"] }
+# The completion handlers of that framework are Objective-C blocks.
+block2 = "0.6"

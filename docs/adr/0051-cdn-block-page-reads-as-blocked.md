@@ -54,7 +54,8 @@ How it works in practice, with tables: [block-check.md](../block-check.md).
   its tooltip name the CDN (`src/utils/reading.ts`).
 - A challenge page ("Checking your browser"), a plain 403 and any 5xx are not blocks.
 - *Amended 2026-12-25:* the check also works through the system proxy (ADR-0052), because the CDN's page is an answer. The
-  memory is also cleared when the system proxy or its switch changes.
+  memory is also cleared when the system proxy or its switch changes. The round after a WAN IP change comes at
+  most once per 30 s (`IP_ROUND_GAP`): with an exit IP that rotates, every lookup finds a new one.
 
 ## Alternatives considered
 

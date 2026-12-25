@@ -1,7 +1,7 @@
 # ADR 0001 — Configurable WAN IP providers + separate geolocation
 
 **Date:** 2026-06-17  
-**Status:** Accepted; amended 2026-12-25 (foreign providers first, system proxy, kept country)
+**Status:** Accepted; amended 2026-12-25 (foreign providers first, system proxy, kept country, provider in `WanInfo`)
 
 ## Context
 
@@ -47,6 +47,9 @@
   provider. A saved list moves to the new order only when it equals the old default (ADR-0019).
 - The lookup follows the system proxy (ADR-0052).
 - When the same IP comes back and its country lookup fails, the known country stays (`keep_country`).
+- `WanInfo.provider` is the configured entry that answered. When the foreign providers fail, an `.ir` one can
+  answer over another route and show another country. So the exit country is compared only between answers of
+  the same provider.
 - The lookup also runs when a list goes down or comes back. A VPN on the router changes the IP with no
   network event on this computer.
 

@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 /// Current config schema version. Bump this (and add a migration step in `store::migrate`)
 /// whenever the config shape changes in a way serde cannot handle automatically.
-/// Additive fields with `#[serde(default)]` do NOT need a bump — serde fills the default.
-pub const CURRENT_SCHEMA: u32 = 2;
+/// Additive fields with `#[serde(default)]` do NOT need a bump: serde fills the default. An older
+/// app starts from the default lists when it finds a higher version, so a bump costs a rollback.
+pub const CURRENT_SCHEMA: u32 = 1;
 
 // ---------------------------------------------------------------------------
 // Persisted config
@@ -154,6 +155,10 @@ pub struct Config {
     /// Ordered list of HTTPS plain-text IP providers tried in sequence.
     #[serde(default = "default_ip_providers")]
     pub ip_providers: Vec<String>,
+    /// Whether `store::migrate` has already moved `ip_providers` to the new default order. Once
+    /// only, so a user who puts the old order back keeps it. Additive: absent = not yet.
+    #[serde(default)]
+    pub ip_providers_updated: bool,
     // Alert settings — separate per direction (down = outage, up = recovery).
     /// Native notification on a critical-list outage. Default on.
     #[serde(default = "default_true")]
@@ -177,7 +182,7 @@ pub struct Config {
     #[serde(default = "default_true")]
     pub blocked_sound: bool,
     /// One output level for every alert sound the app plays, as a percent `0..=100`
-    /// in steps of 1, `0` = muted. Independent of the three `*_sound` flags: they say
+    /// in steps of 1, `0` = muted. Independent of the four `*_sound` flags: they say
     /// *which* directions make a sound, this says how loud (ADR-0028). Only attenuates
     /// our own sound assets — the native OS banners (`*_notify`) carry no app-controlled audio.
     /// Additive — older configs load with `notify_volume = 100` via serde default.
@@ -316,6 +321,7 @@ impl Default for Config {
             noncritical_interval_secs: default_noncritical_interval(),
             timeout_ms: default_timeout(),
             ip_providers: default_ip_providers(),
+            ip_providers_updated: true,
             down_notify: true,
             down_sound: true,
             up_notify: false,
@@ -562,6 +568,9 @@ pub struct WanInfo {
     pub flag_emoji: String,
     /// When this IP was looked up, in ms since the epoch.
     pub checked_at: u64,
+    /// The entry of `Config::ip_providers` that answered. Two providers can see two different
+    /// exits (a VPN that sends .ir hosts direct), so their countries can't be compared.
+    pub provider: String,
 }
 
 /// Full picture pushed to the UI each cycle (and on demand).
