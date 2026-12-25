@@ -19,20 +19,16 @@ const REASON: Record<FailReason, string> = {
 export const hostPort = (ep: EndpointStatus): string =>
   `${ep.host.includes(":") ? `[${ep.host}]` : ep.host}:${ep.port}`;
 
-/** "timed out", "by Cloudflare", or "" when the backend gave no reason. */
-export function reasonText(ep: EndpointStatus | undefined): string {
+/** What follows "Down" or "Blocked": ", timed out", " by Cloudflare", or "" without a known reason. */
+export function reasonSuffix(ep: EndpointStatus | undefined): string {
   if (!ep || !isFailing(ep.state)) return "";
-  if (ep.state === "blocked" && ep.cause) return `by ${CDN_NAME[ep.cause]}`;
-  return ep.reason ? REASON[ep.reason] : "";
+  if (ep.state === "blocked" && ep.cause) return ` by ${CDN_NAME[ep.cause]}`;
+  return ep.reason ? `, ${REASON[ep.reason]}` : "";
 }
 
 /** "Down, timed out", "Blocked by Cloudflare", "Down". Only for a failing endpoint. */
-export function failureText(ep: EndpointStatus): string {
-  const word = ep.state === "blocked" ? "Blocked" : "Down";
-  const why = reasonText(ep);
-  if (!why) return word;
-  return why.startsWith("by ") ? `${word} ${why}` : `${word}, ${why}`;
-}
+export const failureText = (ep: EndpointStatus): string =>
+  (ep.state === "blocked" ? "Blocked" : "Down") + reasonSuffix(ep);
 
 /** "Down", "Down for 12 min", or "Down for 12+ min" when it failed since launch. */
 export function failingFor(since: FailingSince, now: number): string {

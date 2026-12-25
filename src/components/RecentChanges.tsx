@@ -93,8 +93,8 @@ export function RecentChanges({
                 <div className="history-line">
                   <i className="sd" data-state={e.to} aria-hidden="true" />
                   {e.icon && <span>{e.icon}</span>}
-                  <strong className="history-name" title={name}>
-                    <bdi>{name}</bdi>
+                  <strong className="history-name" dir="auto" title={name}>
+                    {name}
                   </strong>
                   <time className="history-time">{formatClock(e.at)}</time>
                 </div>

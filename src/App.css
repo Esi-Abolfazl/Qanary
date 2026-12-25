@@ -31,7 +31,7 @@
   --brand-btn-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.4),
     0 2px 12px -2px color-mix(in srgb, var(--brand) var(--glow), transparent);
-  --danger-btn-bg: linear-gradient(180deg, #ff6a62, #e5443c);
+  --danger-btn-bg: linear-gradient(180deg, #d63a33, #b8241d); /* white text: 4.6:1 at the top */
   --danger-btn-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.28),
     0 2px 10px -2px color-mix(in srgb, var(--state-down) var(--glow), transparent);
@@ -74,6 +74,11 @@ body {
   color: var(--text-strong);
   font-family: var(--font-ui);
   font-size: var(--text-sm);
+}
+
+:where(button:focus-visible) {
+  outline: 2px solid var(--focus-color);
+  outline-offset: 2px;
 }
 
 .app {
@@ -468,7 +473,7 @@ body {
 }
 .hero-btn:focus-visible,
 .hero-drawer-btn:focus-visible,
-.update-btn:focus-visible {
+.update-btn[data-phase]:focus-visible {
   outline: 0;
   box-shadow: var(--focus-ring);
 }
@@ -497,6 +502,7 @@ body {
   letter-spacing: -0.4px;
 }
 .hero-sub {
+  overflow-wrap: anywhere; /* a list name can be one long word */
   color: var(--text-muted);
   font-size: var(--text-sm);
   line-height: 18px;
@@ -615,7 +621,7 @@ body {
   transform: scale(0.96);
 }
 .status-orb:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--brand) 60%, transparent);
+  outline: 3px solid var(--focus-color);
   outline-offset: 4px;
 }
 /* Override global button:disabled opacity — the pulse already conveys busy. */
@@ -1184,9 +1190,9 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-width: 0; /* a full IPv6 address gives way with an ellipsis; the tooltip has all of it */
-  height: var(--h-control);
-  padding: 0 11px;
+  min-width: 0;
+  min-height: var(--h-control); /* a full IPv6 address can take a second line */
+  padding: 4px 11px;
   border-radius: var(--r-control);
   font-size: var(--text-xs);
   color: var(--text-strong);
@@ -1225,9 +1231,8 @@ body {
 .wan-ip {
   position: relative;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 15px;
   top: 0.3px; /* and the mono digits a hair high */
   font-family: var(--font-mono);
   font-weight: 500;
@@ -1365,6 +1370,12 @@ body {
 
 /* ---------- Lists ---------- */
 
+/* Room under the last row for the floating Done button: its 18px offset, its height and a gap. */
+.app:has(.reorder-done-btn) .lists {
+  padding-bottom: 68px;
+  scroll-padding-bottom: 68px;
+}
+
 /* The scroller sits right under the hero. Its 20px of top padding is empty at rest (it is the
  * gap under the hero); once content scrolls into it, the mask fades the content out, so there is
  * no hard line where the lists meet the hero. */
@@ -1379,6 +1390,7 @@ body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  scroll-padding: 30px 0 12px; /* a control reached with Tab keeps its focus ring clear of the edges */
   padding: 20px var(--gutter) var(--sp-3);
   /* Masonry: --cols stacks side by side, each list dealt to the shortest one (toColumns). */
   display: grid;
@@ -1400,9 +1412,13 @@ body {
 .lists > :not(.list, .lists-col) {
   grid-column: 1 / -1; /* Add list / Edit order and the empty-state line span every column */
 }
-/* Cut off: everything below the hero is stale — mute it. */
+/* Cut off: everything below the hero is stale, so mute it. Colour only: dimming it too took the
+   reasons below 4.5:1 in dark. */
 .app.cut-off .lists {
-  filter: saturate(0.5) brightness(0.92);
+  filter: saturate(0.5);
+}
+.app.cut-off .row-badge {
+  color: var(--down-ink);
 }
 
 .loading {
@@ -1426,7 +1442,7 @@ body {
 .row-grip-btn:focus-visible,
 .provider-grip-btn:focus-visible {
   outline: 0;
-  box-shadow: var(--focus-ring-sm);
+  box-shadow: var(--focus-ring);
 }
 
 /* ---------- List card ---------- */
@@ -1498,9 +1514,12 @@ body {
   cursor: inherit;
   border-radius: 4px;
 }
+/* The heading clips the button, so its ring goes on the chip. */
 .list-name-btn:focus-visible {
   outline: 0;
-  box-shadow: var(--focus-ring-sm);
+}
+.list-name.list-name:has(.list-name-btn:focus-visible) {
+  box-shadow: var(--focus-ring);
 }
 .list-name:hover {
   background: linear-gradient(
@@ -1570,7 +1589,7 @@ body {
 /* A Critical list fully down: the chip turns solid red and pulses, shield and all. */
 .list-name.list-name-down.list-name-alarm {
   color: #fff;
-  background: linear-gradient(180deg, #ff6a62, #e5443c);
+  background: var(--danger-btn-bg);
   box-shadow:
     0 2px 10px color-mix(in srgb, var(--state-down) var(--glow), transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.28);
@@ -1801,7 +1820,10 @@ body {
   .list-count-short {
     display: inline;
   }
-  /* The reason stays in the tooltip and for screen readers. */
+}
+/* Only a full-width card (480px, 478 inside its border) has room for the reason beside the name and a
+   long outage. Below that it stays in the tooltip and for screen readers. */
+@container list (max-width: 476px) {
   .row-badge-why {
     position: absolute;
     width: 1px;
@@ -1970,6 +1992,16 @@ body {
   align-items: center;
   row-gap: 2px;
 }
+/* The name comes first. Beside it the host shrinks to a few letters, and when even those don't fit it
+   wraps to a second line, which is clipped. The padding is room for the name's focus ring. */
+.row:not(.row-multi) .row-main {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  height: 26px;
+  margin: -4px;
+  padding: 4px;
+  overflow: hidden;
+}
 .row-label {
   flex: 0 1 auto;
   min-width: 0;
@@ -2000,19 +2032,20 @@ body {
 }
 .row-check:focus-visible {
   outline: 0;
-  box-shadow: var(--focus-ring-sm);
+  box-shadow: var(--focus-ring);
 }
 .row-host {
   display: flex;
-  flex: 0 1000 auto; /* gives way before the name does */
-  min-width: 40px;
+  flex: 1 1 40px;
+  min-width: 0;
+  max-width: max-content;
   white-space: nowrap;
   color: light-dark(var(--text-muted), color-mix(in srgb, var(--text-muted) 72%, transparent));
   font-size: 13px;
 }
 /* Room for a port beside a few letters of the host. */
 .row-host:has(.host-port) {
-  min-width: 76px;
+  flex-basis: 76px;
 }
 .host-name {
   min-width: 0;
@@ -2182,6 +2215,7 @@ body {
 }
 .endpoint-row .row-host {
   flex: 0 1 auto;
+  min-width: 40px;
   margin-right: auto; /* keeps the latency on the right without making the whole row a click target */
   color: var(--text-strong);
   font-size: 12.5px;
@@ -2250,8 +2284,44 @@ body {
     inset 0 1px 0 var(--hl),
     0 30px 80px rgba(0, 0, 0, 0.45);
 }
+/* Only the cards scroll, so the title and Save stay in view. */
 .modal-settings {
+  display: flex;
+  flex-direction: column;
   max-width: 420px;
+  overflow: hidden;
+}
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0 -18px -18px; /* the sheet's padding, so the scrollbar and the line reach its edge */
+}
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 2px 18px 18px;
+  overflow-y: auto;
+  scroll-padding: 8px 0;
+}
+.settings-body:focus {
+  outline: 0; /* it holds the first focus, so the arrow keys scroll it */
+}
+.settings-body > * {
+  flex: none;
+}
+.settings-body > .modal-error {
+  scroll-margin-bottom: 18px;
+}
+.settings-foot {
+  flex: none;
+  padding: 8px 18px 18px;
+  border-top: 1px solid var(--border);
+}
+.settings-foot .modal-error {
+  margin-bottom: 8px;
 }
 .modal-changelog {
   max-width: 480px;
@@ -2318,6 +2388,7 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: left; /* a right-to-left name stays beside its dot */
   font-weight: 620;
 }
 .history-time {
@@ -2570,6 +2641,11 @@ body {
   color: #fff;
 }
 
+/* Brighter would take the white label below 4.5:1. */
+.modal-danger:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
 /* Confirm-dialog body text (import overwrite warning). */
 .modal-confirm {
   max-width: 360px;
@@ -2596,8 +2672,12 @@ body {
 .modal-textarea:focus,
 .provider-input:focus {
   outline: 0;
-  border-color: var(--brand);
+  border-color: var(--focus-color);
   box-shadow: var(--focus-ring-soft);
+}
+
+.modal-name-input[aria-invalid="true"] {
+  border-color: var(--down-ink);
 }
 
 /* ---------- Service modal (textarea variant) ---------- */
@@ -2664,12 +2744,6 @@ body {
 
 /* ---------- Settings (inside modal) ---------- */
 
-.providers-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 .provider-input {
   background: var(--panel-2);
   border: 1px solid var(--border);
@@ -2722,20 +2796,6 @@ body {
 .system-toggle-label {
   user-select: none;
   cursor: pointer;
-}
-.system-toggle-error {
-  font-size: 11px;
-  color: var(--down-ink);
-  margin-top: 2px;
-}
-
-/* Config card — Export / Import buttons side by side. Standalone section,
-   not part of the Settings form (no Save needed for export/import). */
-.appearance-card {
-  margin-bottom: 12px;
-}
-.config-card {
-  margin-bottom: 14px;
 }
 
 /* Status icon picker (Settings → Appearance): the orb's icon as a segmented row, then the menu bar
@@ -3097,18 +3157,6 @@ body {
 .config-action-btn.reset-danger {
   color: var(--down-ink);
 }
-.reset-confirm {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-.reset-confirm-label {
-  flex: 1 0 100%;
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
 /* Inline export/import feedback. Success is muted-neutral, not alarm-red. */
 .config-msg {
   font-size: 11px;
@@ -3136,8 +3184,8 @@ body {
 .interval-row input {
   width: 64px;
   text-align: center;
-  background: var(--glass);
-  border: 1px solid var(--stroke);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
   color: var(--text-strong);
   border-radius: 10px;
   padding: 7px;
@@ -3146,7 +3194,7 @@ body {
 }
 .interval-row input:focus {
   outline: 0;
-  border-color: var(--brand);
+  border-color: var(--focus-color);
   box-shadow: var(--focus-ring-soft);
 }
 .settings-note {
@@ -3205,7 +3253,7 @@ body {
 }
 .switch input:focus-visible + .switch-track,
 .alert-grid input[type="checkbox"]:focus-visible {
-  outline: 2px solid var(--switch-on);
+  outline: 2px solid var(--focus-color);
   outline-offset: 2px;
 }
 
@@ -3268,7 +3316,11 @@ body {
 }
 /* The .notice look inside the Alerts card. */
 .notice.alert-warning {
-  margin: 0 0 4px;
+  margin: 0;
+  animation: none; /* it comes and goes with the switches */
+}
+.alert-status:empty {
+  margin-top: -8px; /* the live region stays in the page, but takes no gap */
 }
 
 /* ---------- Notification volume slider (under the alert grid) ---------- */
@@ -3317,14 +3369,13 @@ body {
   gap: 12px;
   border-top: 1px solid var(--stroke);
   padding-top: 16px;
-  margin-top: 20px;
+  margin-top: 4px;
 }
 
 /* Left: version + release-notes link stacked */
 .update-meta {
   display: flex;
   flex-direction: column;
-  gap: 3px;
 }
 .app-version {
   font-size: 12px;
@@ -3334,19 +3385,18 @@ body {
 .release-notes-link {
   background: none;
   border: none;
-  padding: 0;
-  font-size: 11px;
+  padding: 6px 0;
+  font: inherit;
+  font-size: 12px;
   color: var(--muted);
   cursor: pointer;
   text-align: left;
   text-decoration: underline;
   text-underline-offset: 2px;
-  text-decoration-color: transparent;
-  transition: color 0.15s, text-decoration-color 0.15s;
+  transition: color 0.15s;
 }
 .release-notes-link:hover {
   color: var(--text);
-  text-decoration-color: var(--border);
 }
 
 /* Right: status message + action button in a row */
@@ -3519,9 +3569,9 @@ button:disabled {
 /* Inline notice: a refused/failed save or the startup config-recovery warning. */
 /* Error / warning notice under the hero (e.g. a rejected save). */
 .notice {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 10px;
   margin: 20px var(--gutter) 0;
   padding: 9px 8px 9px 12px;
   border-radius: 14px;
@@ -3532,19 +3582,48 @@ button:disabled {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--state-down) 48%, transparent);
   animation: update-in 0.25s cubic-bezier(0.3, 1.3, 0.5, 1);
 }
+@media (prefers-reduced-motion: reduce) {
+  .notice {
+    animation: none;
+  }
+}
 .notice > svg {
-  flex: none;
+  margin-right: 10px;
   color: var(--down-ink);
 }
-.notice span {
-  flex: 1;
+.notice > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* The one action, under the text in line with it. */
+.notice > button:not(.notice-close) {
+  grid-area: 2 / 2;
+  justify-self: start;
+  min-height: var(--h-control-sm);
+  margin-top: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--btn-border);
+  border-radius: var(--r-control-sm);
+  background: var(--btn-bg);
+  box-shadow: var(--btn-shadow);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.notice > button:not(.notice-close):hover {
+  filter: brightness(1.12);
+}
+.notice > button:focus-visible {
+  outline: 0;
+  box-shadow: var(--focus-ring);
+}
 .notice-close {
+  grid-area: 1 / 3;
   display: grid;
   place-items: center;
-  flex: none;
+  margin-left: 10px;
   width: 26px;
   height: 26px;
   padding: 0;

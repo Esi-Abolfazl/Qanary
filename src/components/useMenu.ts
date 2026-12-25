@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 
 /** An open ⋯ / ⋮ menu with three items, plus its gap to the button (`.list-dropdown` in App.css). */
 const MENU_HEIGHT = 134;
+/** The top of `.lists`, where its mask fades the content out. */
+const FADE_HEIGHT = 20;
 
 /** The ⋯ menu of a list and the ⋮ menu of a service: open and close, and which way it opens. */
 export function useMenu() {
@@ -31,8 +33,13 @@ export function useMenu() {
   function toggle() {
     const button = buttonRef.current;
     if (!open && button) {
-      const limit = button.closest(".lists")?.getBoundingClientRect().bottom ?? window.innerHeight;
-      setUp(button.getBoundingClientRect().bottom + MENU_HEIGHT > limit);
+      const area = button.closest(".lists")?.getBoundingClientRect();
+      const { top, bottom } = button.getBoundingClientRect();
+      // With no room on either side it opens downward: the lists can scroll down to it, never up.
+      setUp(
+        bottom + MENU_HEIGHT > (area?.bottom ?? window.innerHeight) &&
+          top - MENU_HEIGHT >= (area ? area.top + FADE_HEIGHT : 0),
+      );
     }
     setOpen(!open);
   }

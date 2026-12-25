@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
 
 export function ListModal({
@@ -16,7 +16,10 @@ export function ListModal({
   const [icon, setIcon] = useState(initial.icon);
   const [critical, setCritical] = useState(initial.critical);
   const [busy, setBusy] = useState(false);
+  const [nameMissing, setNameMissing] = useState(false);
   const [error, setError] = useState("");
+  const nameRef = useRef<HTMLInputElement>(null);
+  const nameErrorId = useId();
 
   // Re-seed when the modal opens for a different list.
   useEffect(() => {
@@ -28,7 +31,8 @@ export function ListModal({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) {
-      setError("Enter a list name.");
+      setNameMissing(true);
+      nameRef.current?.focus();
       return;
     }
     setBusy(true);
@@ -57,15 +61,21 @@ export function ListModal({
             disabled={busy}
           />
           <input
+            ref={nameRef}
             className="modal-name-input"
             placeholder="List name"
             value={name}
-            onChange={(e) => { setName(e.target.value); setError(""); }}
+            onChange={(e) => { setName(e.target.value); setNameMissing(false); setError(""); }}
             data-autofocus
             aria-label="Name"
+            aria-invalid={nameMissing}
+            aria-describedby={nameMissing ? nameErrorId : undefined}
             disabled={busy}
           />
         </div>
+        {nameMissing && (
+          <p className="modal-error" id={nameErrorId} role="alert">Enter a list name.</p>
+        )}
         <button
           type="button"
           role="switch"

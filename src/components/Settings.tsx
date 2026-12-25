@@ -8,7 +8,13 @@ import {
 import type { Config, StatusIcon, TrayShape } from "../types";
 import { parseHost } from "../utils/parseHost";
 import type { UpdatePhase } from "../App";
-import { exportConfig, type SettingsPatch } from "../api";
+import {
+  exportConfig,
+  openNotificationSettings,
+  type BannerPermission,
+  type SettingsPatch,
+} from "../api";
+import { alertGap } from "../utils/alertGap";
 import { previewSound } from "../utils/alerts";
 import { Switch } from "./Switch";
 import {
@@ -65,16 +71,8 @@ type CheckResult = "idle" | "checking" | "up-to-date" | "error";
 /** True when at least one Sound alert is on — the one predicate for "the volume control applies". */
 const anySound = (...sounds: boolean[]) => sounds.some(Boolean);
 
-/** Why an outage could pass unnoticed with these switches, or null. First match wins. */
-function alertWarning(notify: boolean, sound: boolean, volume: number, anyCritical: boolean) {
-  if (!notify && !sound)
-    return "Nothing will tell you when a critical list goes down or you're offline. Turn on Notify or Sound for Down or offline.";
-  if (!notify && volume === 0)
-    return "You won't hear about an outage. The sound is muted. Raise the volume or turn on Notify.";
-  if (!anyCritical)
-    return "No list is critical, so only going offline can alert you. Mark a list as critical in its Edit menu.";
-  return null;
-}
+/** A message that shows up at the end of the scroller would sit out of view. */
+const reveal = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
 
 // A provider slot with a stable id so dnd-kit can track it across re-renders.
 type ProviderSlot = { id: string; value: string };
@@ -129,17 +127,15 @@ function SortableProviderSlot({
  *  must sit at the top of the card in all of them. */
 function SettingsCard({
   title,
-  className = "",
   children,
 }: {
   title: string;
-  className?: string;
   children: React.ReactNode;
 }) {
   const id = useId();
   return (
     <div
-      className={`settings-card ${className}`.trim()}
+      className="settings-card"
       role="group"
       aria-labelledby={id}
     >
@@ -160,6 +156,7 @@ export function Settings({
   onImport,
   onResetConfig,
   updater,
+  banners = "unknown",
 }: {
   config: Config | null;
   open: boolean;
@@ -171,6 +168,8 @@ export function Settings({
   /** Wipe the config back to the seeded defaults (the caller reloads on success). */
   onResetConfig: () => void;
   updater: Updater;
+  /** Whether macOS shows our notifications. */
+  banners?: BannerPermission;
 }) {
   const [slots, setSlots] = useState<ProviderSlot[]>(() => toSlots([]));
   // Probe intervals held as strings while editing; parsed + floored (≥10) on Save.
@@ -194,7 +193,6 @@ export function Settings({
   // System settings: launch-at-login + hide-dock (macOS).
   const [loginEnabled, setLoginEnabled] = useState(false);
   const [loginInitial, setLoginInitial] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
   const [hideDock, setHideDockState] = useState(false);
   const [autoUpdate, setAutoUpdate] = useState(true);
   const [checkBlocks, setCheckBlocks] = useState(false);
@@ -217,7 +215,6 @@ export function Settings({
   // Theme + "Reset to defaults" used to live in the hero menu; they moved here unchanged.
   const [theme, cycleTheme] = useTheme();
   const [confirmReset, setConfirmReset] = useState(false);
-  const [resetBusy, setResetBusy] = useState(false);
 
   useEffect(() => {
     getVersion()
@@ -251,7 +248,6 @@ export function Settings({
     setTrayShape(config.tray_shape);
     setSaveError(null);
     setInstallError(null);
-    setLoginError(null);
     setConfirmReset(false);
     // Launch-at-login lives in the OS — query it fresh as the baseline.
     isEnabled()
@@ -267,7 +263,6 @@ export function Settings({
     if (!open) return;
     setCheckResult("idle");
     setConfigMsg(null);
-    setResetBusy(false);
   }, [open]);
 
   function updateSlotValue(id: string, val: string) {
@@ -291,7 +286,6 @@ export function Settings({
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    setLoginError(null);
     setSaveError(null);
 
     // Launch-at-login lives in the OS, not the config, so it's applied first; if it fails the
@@ -302,7 +296,7 @@ export function Settings({
         else await disable();
       }
     } catch {
-      setLoginError("Could not update login item");
+      setSaveError("Couldn't change Launch at login. Your settings aren't saved. Try again.");
       return;
     }
     setLoginInitial(loginEnabled); // applied state is the new baseline
@@ -345,9 +339,18 @@ export function Settings({
   }
 
   function handleReset() {
-    setResetBusy(true);
+    setConfirmReset(false);
     onClose(); // close first: a failed reset reports through the notice behind the modal
     onResetConfig();
+  }
+
+  async function handleOpenNotificationSettings() {
+    setSaveError(null);
+    try {
+      await openNotificationSettings();
+    } catch (err) {
+      setSaveError(`Couldn't open System Settings. ${err}`);
+    }
   }
 
   async function handleInstall() {
@@ -371,466 +374,474 @@ export function Settings({
   if (!open) return null;
 
   const soundOn = anySound(downSound, upSound, blockedSound, countrySound);
-  const warning = alertWarning(
-    downNotify,
-    downSound,
-    volume,
+  const gap = alertGap(
+    {
+      down_notify: downNotify,
+      down_sound: downSound,
+      blocked_notify: blockedNotify,
+      blocked_sound: blockedSound,
+      notify_volume: volume,
+    },
     !!config?.lists.some((l) => l.critical),
+    banners,
   );
 
   return (
     <>
       <Dialog className="modal-settings" title="Settings" busy={saving} onClose={onClose}>
-        {/* Appearance. Theme is per device and applies at once; the status icon is drawn by the
-            backend too (menu bar), so it is config and waits for Save like the cards below. */}
-        <SettingsCard className="appearance-card" title="Appearance">
-          <button
-            type="button"
-            className="config-action-btn theme-btn"
-            onClick={() => cycleTheme()}
-            title="Cycle theme"
-          >
-            <Icon name={THEME_ICON[theme]} size={14} />
-            <span>Theme: {THEME_LABEL[theme]}</span>
-          </button>
-          <StatusIconPicker
-            statusIcon={statusIcon}
-            onStatusIcon={setStatusIcon}
-            trayShape={trayShape}
-            trayFilled={trayFilled}
-            onTray={(shape, filled) => {
-              setTrayShape(shape);
-              setTrayFilled(filled);
-            }}
-          />
-        </SettingsCard>
+        <form className="settings-form" onSubmit={handleSave}>
+          <div className="settings-body" tabIndex={-1} data-autofocus>
+            <SettingsCard title="Alerts">
+              <div className="alert-grid">
+                <span className="alert-grid-head" />
+                <span className="alert-grid-head">Notify</span>
+                <span className="alert-grid-head">Sound</span>
 
-        {/* Config export/import — standalone, NOT governed by the form's Save button. */}
-        <SettingsCard className="config-card" title="Config">
-          <div className="config-actions">
-            <button
-              type="button"
-              className="config-action-btn"
-              onClick={async () => {
-                setConfigMsg(null);
-                const path = await saveDialog({
-                  defaultPath: "qanary-config.json",
-                  filters: [{ name: "JSON", extensions: ["json"] }],
-                });
-                if (!path) return;
-                try {
-                  await exportConfig(path);
-                  setConfigMsg({ text: "Config exported.", kind: "ok" });
-                } catch (e) {
-                  setConfigMsg({ text: `Export failed: ${e}`, kind: "err" });
-                }
-              }}
-            >
-              Export…
-            </button>
-            <button
-              type="button"
-              className="config-action-btn"
-              onClick={async () => {
-                setConfigMsg(null);
-                const path = await openDialog({
-                  filters: [{ name: "JSON", extensions: ["json"] }],
-                  multiple: false,
-                });
-                if (!path) return;
-                // Confirm before overwriting — import is a full, destructive replace.
-                setPendingImport(path as string);
-              }}
-            >
-              Import…
-            </button>
-          </div>
-          {confirmReset ? (
-            <div className="reset-confirm">
-              <span className="reset-confirm-label">Reset to defaults?</span>
+                <span className="alert-grid-row-label">
+                  <span className="alert-dot alert-dot-down" />
+                  Down or offline
+                </span>
+                <input
+                  type="checkbox"
+                  checked={downNotify}
+                  aria-label="Notify when down or offline"
+                  onChange={(e) => setDownNotify(e.target.checked)}
+                />
+                <input
+                  type="checkbox"
+                  checked={downSound}
+                  aria-label="Sound when down or offline"
+                  onChange={(e) => setDownSound(e.target.checked)}
+                />
+
+                <span className="alert-grid-row-label">
+                  <span className="alert-dot alert-dot-up" />
+                  Back up
+                </span>
+                <input
+                  type="checkbox"
+                  checked={upNotify}
+                  aria-label="Notify when back up"
+                  onChange={(e) => setUpNotify(e.target.checked)}
+                />
+                <input
+                  type="checkbox"
+                  checked={upSound}
+                  aria-label="Sound when back up"
+                  onChange={(e) => setUpSound(e.target.checked)}
+                />
+
+                <span className="alert-grid-row-label">
+                  <span className="alert-dot alert-dot-blocked" />
+                  Blocked
+                </span>
+                <input
+                  type="checkbox"
+                  checked={blockedNotify}
+                  aria-label="Notify when blocked"
+                  onChange={(e) => setBlockedNotify(e.target.checked)}
+                />
+                <input
+                  type="checkbox"
+                  checked={blockedSound}
+                  aria-label="Sound when blocked"
+                  onChange={(e) => setBlockedSound(e.target.checked)}
+                />
+
+                <span className="alert-grid-row-label">
+                  <span className="alert-dot alert-dot-country" />
+                  Exit country changed
+                </span>
+                <input
+                  type="checkbox"
+                  checked={countryNotify}
+                  aria-label="Notify when the exit country changes"
+                  onChange={(e) => setCountryNotify(e.target.checked)}
+                />
+                <input
+                  type="checkbox"
+                  checked={countrySound}
+                  aria-label="Sound when the exit country changes"
+                  onChange={(e) => setCountrySound(e.target.checked)}
+                />
+              </div>
+              {/* Below the switches, so they stay where they are when it comes and goes. */}
+              <div className="alert-status" role="status">
+                {gap && (
+                  <div className="notice alert-warning">
+                    <Icon name="alert" size={18} />
+                    <span>{gap.text}</span>
+                    {gap.fix === "macos" && (
+                      <button type="button" onClick={handleOpenNotificationSettings}>
+                        Open System Settings
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+              <p className="settings-note">
+                The first three watch your critical lists. Offline covers everything. Exit country
+                changes can be up to 5 minutes late.
+              </p>
+
+              <div className="volume-row">
+                <label className="volume-label" htmlFor="notify-volume">
+                  Sound volume
+                </label>
+                <input
+                  id="notify-volume"
+                  className="volume-slider"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={volume}
+                  // Inert only while no direction makes a sound at all — there is nothing for a
+                  // level to apply to. Dragging to 0 is a mute, and leaves the checkboxes alone.
+                  disabled={!soundOn}
+                  onChange={(e) => setVolume(Number(e.target.value))}
+                  // Preview on release only — not on every onChange, or a held
+                  // keyboard/drag sweep would fire a sound per step.
+                  onPointerUp={() => previewSound(volume)}
+                  onKeyUp={(e) => SLIDER_KEYS.has(e.key) && previewSound(volume)}
+                />
+                <span className="volume-readout">
+                  {volume === 0 ? "Muted" : `${volume}%`}
+                </span>
+              </div>
+              {!soundOn && (
+                <p className="settings-note">Turn on a sound to set the volume.</p>
+              )}
+            </SettingsCard>
+
+            {/* Appearance. Theme is per device and applies at once; the status icon is drawn by the
+                backend too (menu bar), so it is config and waits for Save like the other cards. */}
+            <SettingsCard title="Appearance">
               <button
                 type="button"
-                className="config-action-btn reset-danger"
-                onClick={handleReset}
-                disabled={resetBusy}
+                className="config-action-btn theme-btn"
+                onClick={() => cycleTheme()}
+                title="Cycle theme"
               >
-                Yes, reset
+                <Icon name={THEME_ICON[theme]} size={14} />
+                <span>Theme: {THEME_LABEL[theme]}</span>
               </button>
+              <StatusIconPicker
+                statusIcon={statusIcon}
+                onStatusIcon={setStatusIcon}
+                trayShape={trayShape}
+                trayFilled={trayFilled}
+                onTray={(shape, filled) => {
+                  setTrayShape(shape);
+                  setTrayFilled(filled);
+                }}
+              />
+            </SettingsCard>
+
+            {/* Config export/import — standalone, NOT governed by the Save button. */}
+            <SettingsCard title="Config">
+              <div className="config-actions">
+                <button
+                  type="button"
+                  className="config-action-btn"
+                  onClick={async () => {
+                    setConfigMsg(null);
+                    const path = await saveDialog({
+                      defaultPath: "qanary-config.json",
+                      filters: [{ name: "JSON", extensions: ["json"] }],
+                    });
+                    if (!path) return;
+                    try {
+                      await exportConfig(path);
+                      setConfigMsg({ text: "Config exported.", kind: "ok" });
+                    } catch (e) {
+                      setConfigMsg({ text: `Export failed: ${e}`, kind: "err" });
+                    }
+                  }}
+                >
+                  Export…
+                </button>
+                <button
+                  type="button"
+                  className="config-action-btn"
+                  onClick={async () => {
+                    setConfigMsg(null);
+                    const path = await openDialog({
+                      filters: [{ name: "JSON", extensions: ["json"] }],
+                      multiple: false,
+                    });
+                    if (!path) return;
+                    // Confirm before overwriting — import is a full, destructive replace.
+                    setPendingImport(path as string);
+                  }}
+                >
+                  Import…
+                </button>
+              </div>
               <button
                 type="button"
-                className="config-action-btn"
-                onClick={() => setConfirmReset(false)}
+                className="config-action-btn reset-danger reset-btn"
+                onClick={() => setConfirmReset(true)}
               >
+                <Icon name="reset" size={14} />
+                <span>Reset to defaults</span>
+              </button>
+              {configMsg && (
+                <span
+                  className={
+                    configMsg.kind === "err"
+                      ? "config-msg config-msg-err"
+                      : "config-msg config-msg-ok"
+                  }
+                >
+                  {configMsg.text}
+                </span>
+              )}
+            </SettingsCard>
+
+            <SettingsCard title="IP providers (drag to reorder)">
+              <DndContext sensors={sensors} onDragEnd={handleProviderDragEnd}>
+                <SortableContext
+                  items={slots.map((s) => s.id)}
+                  strategy={verticalListSortingStrategy}
+                >
+                  {slots.map((slot, i) => (
+                    <SortableProviderSlot
+                      key={slot.id}
+                      slot={slot}
+                      placeholder={
+                        [
+                          "ifconfig.me/ip",
+                          "api.ipify.org",
+                          "ip.shecan.ir",
+                          "ipify.ir",
+                        ][i]
+                      }
+                      onChange={updateSlotValue}
+                    />
+                  ))}
+                </SortableContext>
+              </DndContext>
+            </SettingsCard>
+
+            <SettingsCard title="Probe interval (seconds, min 10)">
+              <div className="interval-row">
+                <label className="interval-label" htmlFor="critical-interval">
+                  Critical lists
+                </label>
+                <input
+                  id="critical-interval"
+                  type="number"
+                  min={10}
+                  step={1}
+                  value={criticalInterval}
+                  onChange={(e) => setCriticalInterval(e.target.value)}
+                />
+              </div>
+              <div className="interval-row">
+                <label
+                  className="interval-label"
+                  htmlFor="noncritical-interval"
+                >
+                  Non-critical lists
+                </label>
+                <input
+                  id="noncritical-interval"
+                  type="number"
+                  min={10}
+                  step={1}
+                  value={noncriticalInterval}
+                  onChange={(e) => setNoncriticalInterval(e.target.value)}
+                />
+              </div>
+              <p className="settings-note">
+                Probing too often can look like abuse. Some services may rate-limit or block you.
+              </p>
+            </SettingsCard>
+
+            <SettingsCard title="Connections">
+              <div className="system-toggle-row">
+                <label className="system-toggle-label" htmlFor="system-proxy-toggle">
+                  Use the system proxy
+                </label>
+                <Switch
+                  id="system-proxy-toggle"
+                  checked={useSystemProxy}
+                  onChange={setUseSystemProxy}
+                  describedBy={proxyNoteId}
+                />
+              </div>
+              <p className="settings-note" id={proxyNoteId}>
+                When a system proxy is on, HTTPS checks and your IP go through it. Other ports and the
+                hosts your proxy settings leave out connect directly. SOCKS proxies and PAC files
+                aren't followed.
+              </p>
+              <div className="system-toggle-row">
+                <label className="system-toggle-label" htmlFor="site-icons-toggle">
+                  Load site icons from Google
+                </label>
+                <Switch
+                  id="site-icons-toggle"
+                  checked={siteIcons}
+                  onChange={setSiteIcons}
+                  describedBy={iconsNoteId}
+                />
+              </div>
+              <p className="settings-note" id={iconsNoteId}>
+                Google sees the host names you monitor. When off, you see the first letter instead.
+              </p>
+            </SettingsCard>
+
+            <SettingsCard title="Block check (experimental)">
+              <div className="system-toggle-row">
+                <label className="system-toggle-label" htmlFor="check-blocks-toggle">
+                  Check Cloudflare block
+                </label>
+                <Switch
+                  id="check-blocks-toggle"
+                  checked={checkBlocks}
+                  onChange={setCheckBlocks}
+                />
+              </div>
+              <p className="settings-note">
+                Marks a site Blocked when Cloudflare or Akamai shows it a "you have been blocked" page,
+                often on a VPN. A service can override this in its Edit dialog.
+              </p>
+            </SettingsCard>
+
+            <SettingsCard title="System">
+              <div className="system-toggle-row">
+                <label className="system-toggle-label" htmlFor="login-toggle">
+                  Launch at login
+                </label>
+                <Switch
+                  id="login-toggle"
+                  checked={loginEnabled}
+                  onChange={setLoginEnabled}
+                />
+              </div>
+
+              {isMac && (
+                <>
+                  <div className="system-toggle-row">
+                    <label
+                      className="system-toggle-label"
+                      htmlFor="dock-toggle"
+                    >
+                      Hide Dock icon
+                    </label>
+                    <Switch
+                      id="dock-toggle"
+                      checked={hideDock}
+                      onChange={setHideDockState}
+                    />
+                  </div>
+                </>
+              )}
+
+              <div className="system-toggle-row">
+                <label className="system-toggle-label" htmlFor="auto-update-toggle">
+                  Install updates automatically
+                </label>
+                <Switch
+                  id="auto-update-toggle"
+                  checked={autoUpdate}
+                  onChange={setAutoUpdate}
+                />
+              </div>
+            </SettingsCard>
+
+            <div className="update-section">
+              <div className="update-meta">
+                <span className="app-version">
+                  Qanary{version && ` v${version}`}
+                </span>
+                <button
+                  type="button"
+                  className="release-notes-link"
+                  onClick={onShowReleaseNotes}
+                >
+                  Release notes
+                </button>
+              </div>
+
+              <div className="update-actions">
+                {updater.phase === null && checkResult === "up-to-date" && (
+                  <span className="update-msg">Up to date</span>
+                )}
+                {updater.phase === null && checkResult === "error" && (
+                  <span className="update-msg update-err">Check failed</span>
+                )}
+
+                {updater.phase === "downloading" ? (
+                  <span className="update-msg">Downloading… {updater.progress}%</span>
+                ) : updater.phase !== null && updater.version ? (
+                  <>
+                    <span className="update-available-label">
+                      v{updater.version} {updater.phase === "ready" ? "ready" : "available"}
+                    </span>
+                    <button type="button" className="update-install-btn" onClick={handleInstall}>
+                      Install &amp; restart
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="update-check-btn"
+                    onClick={handleCheckUpdate}
+                    disabled={checkResult === "checking"}
+                  >
+                    {checkResult === "checking" ? "Checking…" : "Check for updates"}
+                  </button>
+                )}
+              </div>
+            </div>
+            {installError && (
+              <p className="modal-error" role="alert" ref={reveal}>{installError}</p>
+            )}
+          </div>
+
+          <div className="settings-foot">
+            {saveError && <p className="modal-error" role="alert">{saveError}</p>}
+            <div className="modal-actions">
+              <button type="button" className="modal-cancel" onClick={onClose} disabled={saving}>
                 Cancel
               </button>
+              <button type="submit" className="modal-save" disabled={saving}>
+                {saving ? "Saving…" : "Save"}
+              </button>
             </div>
-          ) : (
-            <button
-              type="button"
-              className="config-action-btn reset-danger reset-btn"
-              onClick={() => setConfirmReset(true)}
-            >
-              <Icon name="x" size={14} />
-              <span>Reset to defaults</span>
-            </button>
-          )}
-          {configMsg && (
-            <span
-              className={
-                configMsg.kind === "err"
-                  ? "config-msg config-msg-err"
-                  : "config-msg config-msg-ok"
-              }
-            >
-              {configMsg.text}
-            </span>
-          )}
-        </SettingsCard>
-
-        <form className="providers-form" onSubmit={handleSave}>
-          <SettingsCard title="IP providers (drag to reorder)">
-            <DndContext sensors={sensors} onDragEnd={handleProviderDragEnd}>
-              <SortableContext
-                items={slots.map((s) => s.id)}
-                strategy={verticalListSortingStrategy}
-              >
-                {slots.map((slot, i) => (
-                  <SortableProviderSlot
-                    key={slot.id}
-                    slot={slot}
-                    placeholder={
-                      [
-                        "ifconfig.me/ip",
-                        "api.ipify.org",
-                        "ip.shecan.ir",
-                        "ipify.ir",
-                      ][i]
-                    }
-                    onChange={updateSlotValue}
-                  />
-                ))}
-              </SortableContext>
-            </DndContext>
-          </SettingsCard>
-
-          <SettingsCard title="Probe interval (seconds, min 10)">
-            <div className="interval-row">
-              <label className="interval-label" htmlFor="critical-interval">
-                Critical lists
-              </label>
-              <input
-                id="critical-interval"
-                type="number"
-                min={10}
-                step={1}
-                value={criticalInterval}
-                onChange={(e) => setCriticalInterval(e.target.value)}
-              />
-            </div>
-            <div className="interval-row">
-              <label
-                className="interval-label"
-                htmlFor="noncritical-interval"
-              >
-                Non-critical lists
-              </label>
-              <input
-                id="noncritical-interval"
-                type="number"
-                min={10}
-                step={1}
-                value={noncriticalInterval}
-                onChange={(e) => setNoncriticalInterval(e.target.value)}
-              />
-            </div>
-            <p className="settings-note">
-              Probing too often can look like abuse — some services may
-              rate-limit or block you. Keep intervals as high as your needs
-              allow.
-            </p>
-          </SettingsCard>
-
-          <SettingsCard title="Connections">
-            <div className="system-toggle-row">
-              <label className="system-toggle-label" htmlFor="system-proxy-toggle">
-                Use the system proxy
-              </label>
-              <Switch
-                id="system-proxy-toggle"
-                checked={useSystemProxy}
-                onChange={setUseSystemProxy}
-                describedBy={proxyNoteId}
-              />
-            </div>
-            <p className="settings-note" id={proxyNoteId}>
-              When a system proxy is on, HTTPS checks and your IP go through it. Other ports and the
-              hosts your proxy settings leave out connect directly.
-            </p>
-            <div className="system-toggle-row">
-              <label className="system-toggle-label" htmlFor="site-icons-toggle">
-                Load site icons from Google
-              </label>
-              <Switch
-                id="site-icons-toggle"
-                checked={siteIcons}
-                onChange={setSiteIcons}
-                describedBy={iconsNoteId}
-              />
-            </div>
-            <p className="settings-note" id={iconsNoteId}>
-              Google sees the host names you monitor. When off, you see the first letter instead.
-            </p>
-          </SettingsCard>
-
-          <SettingsCard title="Block check (experimental)">
-            <div className="system-toggle-row">
-              <label className="system-toggle-label" htmlFor="check-blocks-toggle">
-                Check Cloudflare block
-              </label>
-              <Switch
-                id="check-blocks-toggle"
-                checked={checkBlocks}
-                onChange={setCheckBlocks}
-              />
-            </div>
-            <p className="settings-note">
-              Marks a site Blocked when Cloudflare or Akamai shows it a "you have been blocked" page,
-              often on a VPN. A service can override this in its Edit dialog.
-            </p>
-          </SettingsCard>
-
-          <SettingsCard title="Alerts">
-            <div role="status">
-              {warning && (
-                <div className="notice alert-warning">
-                  <Icon name="alert" size={18} />
-                  <span>{warning}</span>
-                </div>
-              )}
-            </div>
-            <div className="alert-grid">
-              <span className="alert-grid-head" />
-              <span className="alert-grid-head">Notify</span>
-              <span className="alert-grid-head">Sound</span>
-
-              <span className="alert-grid-row-label">
-                <span className="alert-dot alert-dot-down" />
-                Down or offline
-              </span>
-              <input
-                type="checkbox"
-                checked={downNotify}
-                aria-label="Notify when down or offline"
-                onChange={(e) => setDownNotify(e.target.checked)}
-              />
-              <input
-                type="checkbox"
-                checked={downSound}
-                aria-label="Sound when down or offline"
-                onChange={(e) => setDownSound(e.target.checked)}
-              />
-
-              <span className="alert-grid-row-label">
-                <span className="alert-dot alert-dot-up" />
-                Back up
-              </span>
-              <input
-                type="checkbox"
-                checked={upNotify}
-                aria-label="Notify when back up"
-                onChange={(e) => setUpNotify(e.target.checked)}
-              />
-              <input
-                type="checkbox"
-                checked={upSound}
-                aria-label="Sound when back up"
-                onChange={(e) => setUpSound(e.target.checked)}
-              />
-
-              <span className="alert-grid-row-label">
-                <span className="alert-dot alert-dot-blocked" />
-                Blocked
-              </span>
-              <input
-                type="checkbox"
-                checked={blockedNotify}
-                aria-label="Notify when blocked"
-                onChange={(e) => setBlockedNotify(e.target.checked)}
-              />
-              <input
-                type="checkbox"
-                checked={blockedSound}
-                aria-label="Sound when blocked"
-                onChange={(e) => setBlockedSound(e.target.checked)}
-              />
-
-              <span className="alert-grid-row-label">
-                <span className="alert-dot alert-dot-country" />
-                Exit country changed
-              </span>
-              <input
-                type="checkbox"
-                checked={countryNotify}
-                aria-label="Notify when the exit country changes"
-                onChange={(e) => setCountryNotify(e.target.checked)}
-              />
-              <input
-                type="checkbox"
-                checked={countrySound}
-                aria-label="Sound when the exit country changes"
-                onChange={(e) => setCountrySound(e.target.checked)}
-              />
-            </div>
-            <p className="settings-note">
-              The first three watch your critical lists. Offline covers everything.
-            </p>
-
-            <div className="volume-row">
-              <label className="volume-label" htmlFor="notify-volume">
-                Sound volume
-              </label>
-              <input
-                id="notify-volume"
-                className="volume-slider"
-                type="range"
-                min={0}
-                max={100}
-                step={1}
-                value={volume}
-                // Inert only while no direction makes a sound at all — there is nothing for a
-                // level to apply to. Dragging to 0 is a mute, and leaves the checkboxes alone.
-                disabled={!soundOn}
-                onChange={(e) => setVolume(Number(e.target.value))}
-                // Preview on release only — not on every onChange, or a held
-                // keyboard/drag sweep would fire a sound per step.
-                onPointerUp={() => previewSound(volume)}
-                onKeyUp={(e) => SLIDER_KEYS.has(e.key) && previewSound(volume)}
-              />
-              <span className="volume-readout">
-                {volume === 0 ? "Muted" : `${volume}%`}
-              </span>
-            </div>
-            {!soundOn && (
-              <p className="settings-note">Turn on a sound to set the volume.</p>
-            )}
-            <p className="settings-note">
-              Exit country changes can be up to 5 minutes late.
-            </p>
-          </SettingsCard>
-
-          <SettingsCard title="System">
-            <div className="system-toggle-row">
-              <label className="system-toggle-label" htmlFor="login-toggle">
-                Launch at login
-              </label>
-              <Switch
-                id="login-toggle"
-                checked={loginEnabled}
-                onChange={setLoginEnabled}
-              />
-            </div>
-            {loginError && (
-              <span className="system-toggle-error">{loginError}</span>
-            )}
-
-            {isMac && (
-              <>
-                <div className="system-toggle-row">
-                  <label
-                    className="system-toggle-label"
-                    htmlFor="dock-toggle"
-                  >
-                    Hide Dock icon
-                  </label>
-                  <Switch
-                    id="dock-toggle"
-                    checked={hideDock}
-                    onChange={setHideDockState}
-                  />
-                </div>
-              </>
-            )}
-
-            <div className="system-toggle-row">
-              <label className="system-toggle-label" htmlFor="auto-update-toggle">
-                Install updates automatically
-              </label>
-              <Switch
-                id="auto-update-toggle"
-                checked={autoUpdate}
-                onChange={setAutoUpdate}
-              />
-            </div>
-          </SettingsCard>
-
-          {saveError && <p className="modal-error" role="alert">{saveError}</p>}
-          <div className="modal-actions">
-            <button type="button" className="modal-cancel" onClick={onClose} disabled={saving}>
-              Cancel
-            </button>
-            <button type="submit" className="modal-save" disabled={saving}>
-              {saving ? "Saving…" : "Save"}
-            </button>
           </div>
         </form>
+      </Dialog>
 
-        <div className="update-section">
-          <div className="update-meta">
-            <span className="app-version">
-              Qanary{version && ` v${version}`}
-            </span>
+      {confirmReset && (
+        <Dialog className="modal-confirm" title="Reset to defaults?" onClose={() => setConfirmReset(false)}>
+          <p className="modal-confirm-text">
+            This deletes all your lists and services and resets every setting. You can't undo this.
+          </p>
+          <div className="modal-actions">
             <button
               type="button"
-              className="release-notes-link"
-              onClick={onShowReleaseNotes}
+              className="modal-cancel"
+              onClick={() => setConfirmReset(false)}
+              data-autofocus
             >
-              Release notes
+              Cancel
+            </button>
+            <button type="button" className="modal-save modal-danger" onClick={handleReset}>
+              Reset everything
             </button>
           </div>
-
-          <div className="update-actions">
-            {updater.phase === null && checkResult === "up-to-date" && (
-              <span className="update-msg">Up to date</span>
-            )}
-            {updater.phase === null && checkResult === "error" && (
-              <span className="update-msg update-err">Check failed</span>
-            )}
-
-            {installError && (
-              <span className="update-msg update-err" role="alert">{installError}</span>
-            )}
-
-            {updater.phase === "downloading" ? (
-              <span className="update-msg">Downloading… {updater.progress}%</span>
-            ) : updater.phase !== null && updater.version ? (
-              <>
-                <span className="update-available-label">
-                  v{updater.version} {updater.phase === "ready" ? "ready" : "available"}
-                </span>
-                <button className="update-install-btn" onClick={handleInstall}>
-                  Install &amp; restart
-                </button>
-              </>
-            ) : (
-              <button
-                className="update-check-btn"
-                onClick={handleCheckUpdate}
-                disabled={checkResult === "checking"}
-              >
-                {checkResult === "checking" ? "Checking…" : "Check for updates"}
-              </button>
-            )}
-          </div>
-        </div>
-      </Dialog>
+        </Dialog>
+      )}
 
       {/* Import confirmation — import is a full destructive replace of the live config. */}
       {pendingImport && (
         <Dialog className="modal-confirm" title="Import config?" onClose={() => setPendingImport(null)}>
           <p className="modal-confirm-text">
-            This will overwrite and clear your current setup — all lists,
-            services, and settings will be replaced by the imported file. This
-            cannot be undone.
+            This replaces your current setup with the imported file: all lists, services and
+            settings. You can't undo this.
           </p>
           <div className="modal-actions">
             <button
