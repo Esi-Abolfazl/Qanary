@@ -16,11 +16,12 @@
         "width": 460,
         "height": 720,
         "minWidth": 400,
-        "minHeight": 500
+        "minHeight": 500,
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://www.google.com https://t0.gstatic.com https://t1.gstatic.com https://t2.gstatic.com https://t3.gstatic.com; media-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "plugins": {
@@ -35,6 +36,10 @@
     "active": true,
     "createUpdaterArtifacts": true,
     "targets": "all",
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "12.0"
+    },
     "windows": {
       "nsis": {
         "languages": ["English"]
