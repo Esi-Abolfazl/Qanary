@@ -8,38 +8,19 @@
 //! This module is heavily commented — the reader is new to Rust.
 
 use crate::models::{
-    worst_state, EndpointStatus, Service, ServiceDelta, ServiceState, ServiceStatus, Severity, Snapshot,
+    worst_state, EndpointStatus, Service, ServiceDelta, ServiceState, ServiceStatus, Snapshot,
 };
 use crate::state::AppState;
 use crate::{EVENT_SERVICE, EVENT_STATUS};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::broadcast::{error::TryRecvError, Receiver};
 
 // ---------------------------------------------------------------------------
-// Cadence helpers — the "Effective interval" = jitter(backoff(base, fail_streak)).
+// Cadence helpers. A failing Service keeps its base interval: that is when the user is waiting to
+// see it come back, and an outage can end without any local network event.
 // ---------------------------------------------------------------------------
-
-/// How many consecutive failures before the backoff hits its ceiling. Each step doubles.
-///
-/// ponytail: fixed 2^streak doubling, capped at BACKOFF_CEILING. A flapping Service can't drift
-/// past the ceiling. Upgrade path: make the multiplier configurable only if real outages show
-/// the fixed curve is wrong.
-const BACKOFF_MAX_SHIFT: u32 = 4; // 2^4 = 16× base at most
-
-/// Ceiling on how far backoff can *grow* the interval. Keeps a short base from compounding into
-/// minutes of silence while a Service is down. Never shortens a base the user set above it.
-const BACKOFF_CEILING: Duration = Duration::from_secs(120);
-
-/// Grow the interval with the consecutive-failure streak: `base * 2^min(streak, MAX_SHIFT)`,
-/// capped at `max(BACKOFF_CEILING, base)`. A streak of 0 (healthy / just recovered) returns `base`,
-/// and a configured 600s stays 600s (audit A07).
-pub fn backoff(base: Duration, fail_streak: u32) -> Duration {
-    let shift = fail_streak.min(BACKOFF_MAX_SHIFT);
-    // `base * 2^shift` via left-shift on the secs; saturating so we never overflow.
-    let grown = base.saturating_mul(1u32 << shift);
-    grown.min(BACKOFF_CEILING.max(base))
-}
 
 /// Spread of the random jitter as a fraction of the interval (±12.5%). Small relative to the
 /// base so tasks de-correlate without meaningfully changing cadence.
@@ -68,11 +49,6 @@ pub fn jitter(d: Duration) -> Duration {
     Duration::from_millis((base_ms + centered).max(0) as u64)
 }
 
-/// The actual sleep before a task's next probe.
-pub fn effective_interval(base: Duration, fail_streak: u32) -> Duration {
-    jitter(backoff(base, fail_streak))
-}
-
 // ---------------------------------------------------------------------------
 // Service probe task
 // ---------------------------------------------------------------------------
@@ -88,6 +64,15 @@ pub fn base_interval(critical: bool, critical_secs: u64, noncritical_secs: u64) 
     secs.max(MIN_INTERVAL_SECS)
 }
 
+/// How long to wait before the second probe that confirms a failure.
+const CONFIRM_DELAY: Duration = Duration::from_secs(2);
+
+/// Forget any "probe now" signal sent so far. Called right before a probe starts: that probe
+/// already answers them, so they must not cause another one after it.
+fn drain(signal_rx: &mut Receiver<()>) {
+    while !matches!(signal_rx.try_recv(), Err(TryRecvError::Empty | TryRecvError::Closed)) {}
+}
+
 /// One **Service probe task**: probe this Service forever, pushing a Status delta each time, on a
 /// cadence it owns. Runs until aborted by the supervisor (config change).
 ///
@@ -97,17 +82,23 @@ async fn run_service_task(
     app: AppHandle,
     list_id: String,
     service: Service,
-    mut signal_rx: tokio::sync::broadcast::Receiver<()>,
+    mut signal_rx: Receiver<()>,
     generation: u64,
 ) {
-    // Task-local failure streak — drives backoff. Not stored in AppState; lives only here.
-    let mut fail_streak: u32 = 0;
+    // True while the probe about to run is the second look at a failure (see `newly_failing`).
+    let mut confirming = false;
 
     loop {
-        // Read the live base interval + timeout under the lock, then DROP the guard before any
-        // await (the config can mutate; we always pick up the latest). Honour the floor.
-        let (base, timeout_ms, check_block, client, sem, memory) = {
+        // Order matters: drain, then the round, then the clients. A Refresh or network change
+        // that lands after the drain still has its signal waiting, and one that lands after the
+        // round is read makes this result stale.
+        drain(&mut signal_rx);
+        // Read the live settings, then DROP each guard before any await (the config can mutate;
+        // we always pick up the latest). Honour the floor.
+        let (round, base, timeout_ms, check_block, clients, sem, memory) = {
             let state = app.state::<AppState>();
+            let round = state.round.load(Ordering::SeqCst);
+            let clients = state.clients.lock().unwrap().clone();
             let cfg = state.config.lock().unwrap();
             // Base interval is decided by this Service's parent list criticality.
             let critical = cfg
@@ -122,30 +113,37 @@ async fn run_service_task(
                 cfg.noncritical_interval_secs,
             ));
             let check_block = cfg.checks_block(&service);
-            (base, cfg.timeout_ms, check_block, state.probe_client.clone(), state.probe_sem.clone(), state.block_memory.clone())
+            (round, base, cfg.timeout_ms, check_block, clients, state.probe_sem.clone(), state.block_memory.clone())
         };
 
         // Probe with NO lock held (network I/O).
         let status =
-            crate::probe::probe_service(&service, &client, &sem, timeout_ms, check_block, &memory).await;
+            crate::probe::probe_service(&service, &clients, &sem, timeout_ms, check_block, &memory).await;
 
-        // Update the streak from this probe's outcome.
-        if status.fully_failing() {
-            fail_streak = fail_streak.saturating_add(1);
-        } else {
-            fail_streak = 0;
+        // A failure of something that was fine gets a second look before anyone sees it, so one
+        // lost packet is no outage. A signal ends the wait early: the next probe is that second
+        // look, or the first of a new round.
+        if !confirming && needs_confirm(&app, &list_id, round, &status) {
+            confirming = true;
+            tokio::select! {
+                _ = tokio::time::sleep(CONFIRM_DELAY) => {}
+                _ = signal_rx.recv() => {}
+            }
+            continue;
         }
+        confirming = false;
 
         // Merge this Service's status into the shared snapshot, recompute rollups, and emit the
-        // delta. The lock is held only for this synchronous block — never across an await.
-        if let Some((overall, cut_off, settled)) = apply_service_status(&app, &list_id, generation, status) {
-            crate::tray::update_icon(&app, overall, cut_off, settled);
+        // delta. The lock is held only for this synchronous call, never across an await.
+        match land(&app, &list_id, &service.id, Origin { generation, round }, |_| status) {
+            Landing::Applied => crate::tray::update_icon(&app),
+            Landing::OldRound => continue, // everything shows Checking again: probe at once
+            Landing::Dropped => {}
         }
 
-        // Wait the effective interval, but wake early on a "probe now" signal.
-        let wait = effective_interval(base, fail_streak);
+        // Wait the interval, but wake early on a "probe now" signal.
         tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
+            _ = tokio::time::sleep(jitter(base)) => {}
             recv = signal_rx.recv() => {
                 // On a refresh, settle briefly so the UI's checking paint lands first.
                 if recv.is_ok() {
@@ -157,27 +155,120 @@ async fn run_service_task(
     }
 }
 
-/// Replace one Service's status inside the live snapshot, recompute that List's `all_down` and the
-/// overall Severity, emit the Status delta, and return the new (overall, cut_off, settled). Returns `None`
-/// (and emits nothing) for a result from a superseded task generation, before the first snapshot,
-/// or for an unknown list/service id.
+/// True when `fresh` fails an endpoint that is shown as working. An endpoint shown as `Checking`
+/// (launch, Refresh, a network change, a one-off check) doesn't count: nothing would flip, and the
+/// user is waiting for the answer.
+fn newly_failing(shown: &ServiceStatus, fresh: &ServiceStatus) -> bool {
+    fresh.endpoints.iter().any(|f| {
+        matches!(f.state, ServiceState::Down | ServiceState::Blocked)
+            && shown.endpoints.iter().any(|s| {
+                s.id == f.id && matches!(s.state, ServiceState::Up | ServiceState::Reachable)
+            })
+    })
+}
+
+/// `newly_failing` against the live snapshot. Never for a result from an older round: `land` drops
+/// that one.
+fn needs_confirm(app: &AppHandle, list_id: &str, round: u64, fresh: &ServiceStatus) -> bool {
+    let state = app.state::<AppState>();
+    let guard = state.snapshot.lock().unwrap();
+    if state.round.load(Ordering::SeqCst) != round {
+        return false;
+    }
+    guard
+        .as_ref()
+        .and_then(|snap| find_service(snap, list_id, &fresh.id))
+        .is_some_and(|shown| newly_failing(shown, fresh))
+}
+
+fn find_service<'a>(snap: &'a Snapshot, list_id: &str, service_id: &str) -> Option<&'a ServiceStatus> {
+    snap.lists.iter().find(|l| l.id == list_id)?.services.iter().find(|s| s.id == service_id)
+}
+
+/// What became of a probe result.
+#[derive(Debug, PartialEq)]
+enum Landing {
+    Applied,
+    /// The probe started before the last Checking paint: dropped.
+    OldRound,
+    /// From a superseded task generation, before the first snapshot, or for an unknown list or
+    /// service: dropped.
+    Dropped,
+}
+
+/// Where a result belongs: the task generation and the probe round it started in.
+#[derive(Clone, Copy)]
+struct Origin {
+    generation: u64,
+    round: u64,
+}
+
+/// Why a result may not touch the snapshot, if it may not. `abort()` lands only at an await, so a
+/// task from before the last `respawn_tasks` can still finish its probe: that result describes a
+/// config that no longer exists.
+fn outdated(live: Origin, result: Origin) -> Option<Landing> {
+    if live.generation != result.generation {
+        Some(Landing::Dropped)
+    } else if live.round != result.round {
+        Some(Landing::OldRound)
+    } else {
+        None
+    }
+}
+
+/// The one way a probe result reaches the live snapshot. Rewrites one Service from its *current*
+/// status (so a one-off check can't clobber a result that landed a moment earlier), rolls up and
+/// emits the Status delta.
 ///
 /// Load-bearing: the snapshot `Mutex` is taken and dropped entirely within this synchronous
-/// function — no `.await` happens while it's held. The generation check and the emit both happen
-/// under it, so a stale result can't slip in after `respawn_tasks` and deltas leave in order.
-fn apply_service_status(
+/// function — no `.await` happens while it's held. The generation and round checks and the emit
+/// all happen under it, so a stale result can't slip in after `emit_checking` and events leave in
+/// order.
+fn land(
     app: &AppHandle,
     list_id: &str,
-    generation: u64,
-    status: ServiceStatus,
-) -> Option<(Severity, bool, bool)> {
+    service_id: &str,
+    origin: Origin,
+    derive: impl FnOnce(&ServiceStatus) -> ServiceStatus,
+) -> Landing {
     let state = app.state::<AppState>();
     let mut guard = state.snapshot.lock().unwrap();
-    let current = state.generation.load(Ordering::SeqCst);
-    let delta = accept_result(guard.as_mut()?, current, generation, list_id, status)?;
+    let live = Origin {
+        generation: state.generation.load(Ordering::SeqCst),
+        round: state.round.load(Ordering::SeqCst),
+    };
+    if let Some(dropped) = outdated(live, origin) {
+        return dropped;
+    }
+    let Some(snap) = guard.as_mut() else { return Landing::Dropped };
+    let Some(next) = find_service(snap, list_id, service_id).map(derive) else { return Landing::Dropped };
+
+    let down_lists = |snap: &Snapshot| snap.lists.iter().map(|l| l.all_down).collect::<Vec<_>>();
+    let (was_settled, was_cut_off, was_down) = (snap.settled, snap.cut_off, down_lists(snap));
+    let Some(delta) = recompute_delta(snap, list_id, next) else { return Landing::Dropped };
     crate::probe::note_cut_off(&state.was_cut_off, &state.block_memory, delta.cut_off);
-    let _ = app.emit(EVENT_SERVICE, &delta);
-    Some((delta.overall, delta.cut_off, delta.settled))
+
+    // The end of a one-off check can release what other lists were holding (`recompute_delta`),
+    // and a delta carries only its own list: then the whole snapshot goes out.
+    let is_down = down_lists(snap);
+    let others_moved = snap
+        .lists
+        .iter()
+        .zip(was_down.iter().zip(&is_down))
+        .any(|(l, (was, is))| l.id != list_id && was != is);
+    let _ = if others_moved { app.emit(EVENT_STATUS, &*snap) } else { app.emit(EVENT_SERVICE, &delta) };
+
+    // An unsettled snapshot is a round in flight, which already probes everything and the WAN.
+    if was_settled {
+        if was_cut_off && !delta.cut_off {
+            // The internet is back: look at everything now (the WAN task listens too) rather than
+            // let each service wait out its interval.
+            let _ = state.probe_now.send(());
+        } else if was_down != is_down {
+            state.wan_now.notify_one(); // the IP may have changed with it
+        }
+    }
+    Landing::Applied
 }
 
 // ---------------------------------------------------------------------------
@@ -194,6 +285,8 @@ pub fn checking_status(current: &ServiceStatus, endpoint_id: Option<&str>) -> Se
             ep.state = ServiceState::Checking;
             ep.latency_ms = None;
             ep.cause = None;
+            ep.reason = None;
+            ep.checked_at = None;
         }
     }
     s.state = worst_state(&s.endpoints.iter().map(|e| e.state).collect::<Vec<_>>());
@@ -237,57 +330,22 @@ pub fn mark_checking(
 }
 
 /// `mark_checking` on the live snapshot, with the same lock discipline and generation check as
-/// `apply_derived`. Returns whether the target was marked.
+/// `land`. Returns the round the check belongs to, or `None` when the target wasn't marked.
 fn apply_marking(
     app: &AppHandle,
     list_id: &str,
     service_id: &str,
     generation: u64,
     endpoint_id: Option<&str>,
-) -> bool {
+) -> Option<u64> {
     let state = app.state::<AppState>();
     let mut guard = state.snapshot.lock().unwrap();
-    let Some(snap) = guard.as_mut() else { return false };
     if state.generation.load(Ordering::SeqCst) != generation {
-        return false;
+        return None;
     }
-    match mark_checking(snap, list_id, service_id, endpoint_id) {
-        Some(delta) => {
-            let _ = app.emit(EVENT_SERVICE, &delta);
-            true
-        }
-        None => false,
-    }
-}
-
-/// Rewrite one Service in the live snapshot from its *current* status, then roll up, emit the
-/// delta and return the new (overall, cut_off). Same lock discipline and generation check as
-/// `apply_service_status`: the read, the rewrite and the emit all happen under the snapshot lock,
-/// so a one-off check can't clobber a result that landed a moment earlier.
-fn apply_derived(
-    app: &AppHandle,
-    list_id: &str,
-    service_id: &str,
-    generation: u64,
-    derive: impl FnOnce(&ServiceStatus) -> ServiceStatus,
-) -> Option<(Severity, bool, bool)> {
-    let state = app.state::<AppState>();
-    let mut guard = state.snapshot.lock().unwrap();
-    let snap = guard.as_mut()?;
-    let current = snap
-        .lists
-        .iter()
-        .find(|l| l.id == list_id)?
-        .services
-        .iter()
-        .find(|s| s.id == service_id)?
-        .clone();
-    let next = derive(&current);
-    let live = state.generation.load(Ordering::SeqCst);
-    let delta = accept_result(snap, live, generation, list_id, next)?;
-    crate::probe::note_cut_off(&state.was_cut_off, &state.block_memory, delta.cut_off);
+    let delta = mark_checking(guard.as_mut()?, list_id, service_id, endpoint_id)?;
     let _ = app.emit(EVENT_SERVICE, &delta);
-    Some((delta.overall, delta.cut_off, delta.settled))
+    Some(state.round.load(Ordering::SeqCst))
 }
 
 /// Re-check one Service now — every endpoint of it, or only `endpoint_id` — leaving everything
@@ -323,26 +381,23 @@ pub fn check_now(
     }
 
     let generation = state.generation.load(Ordering::SeqCst);
-    if !apply_marking(app, list_id, service_id, generation, endpoint_id) {
+    let Some(round) = apply_marking(app, list_id, service_id, generation, endpoint_id) else {
         return Err("That service has no status yet".into());
-    }
+    };
 
-    let (client, sem, memory) = (state.probe_client.clone(), state.probe_sem.clone(), state.block_memory.clone());
+    let clients = state.clients.lock().unwrap().clone();
+    let (sem, memory) = (state.probe_sem.clone(), state.block_memory.clone());
     let (app, list_id, service_id) = (app.clone(), list_id.to_string(), service_id.to_string());
     let endpoint_only = endpoint_id.is_some();
     tauri::async_runtime::spawn(async move {
         // Probe with NO lock held (network I/O).
-        let fresh = crate::probe::probe_service(&service, &client, &sem, timeout_ms, check_block, &memory).await;
-        let landed = if endpoint_only {
-            match fresh.endpoints.first() {
-                Some(ep) => apply_derived(&app, &list_id, &service_id, generation, |cur| merge_endpoint(cur, ep)),
-                None => None,
-            }
-        } else {
-            apply_derived(&app, &list_id, &service_id, generation, |_| fresh.clone())
-        };
-        if let Some((overall, cut_off, settled)) = landed {
-            crate::tray::update_icon(&app, overall, cut_off, settled);
+        let fresh = crate::probe::probe_service(&service, &clients, &sem, timeout_ms, check_block, &memory).await;
+        let landed = land(&app, &list_id, &service_id, Origin { generation, round }, |cur| match endpoint_only {
+            true => fresh.endpoints.iter().fold(cur.clone(), |s, ep| merge_endpoint(&s, ep)),
+            false => fresh.clone(),
+        });
+        if let Landing::Applied = landed {
+            crate::tray::update_icon(&app);
         }
     });
     Ok(())
@@ -370,50 +425,37 @@ pub fn check_list_now(app: &AppHandle, list_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Apply a probe result only if it belongs to the live task generation. `abort()` lands only at an
-/// await, so a task from before the last `respawn_tasks` can still finish its probe; its result
-/// describes a config that no longer exists and must not touch the fresh snapshot.
-fn accept_result(
-    snap: &mut Snapshot,
-    current_generation: u64,
-    generation: u64,
-    list_id: &str,
-    status: ServiceStatus,
-) -> Option<ServiceDelta> {
-    if generation != current_generation {
-        return None;
-    }
-    recompute_delta(snap, list_id, status)
-}
-
-/// Pure rollup: replace the Service in `list_id`, recompute that List's `all_down` and the overall
-/// Severity (writing both back into `snap`), and return the Status delta to emit. `None` on an
-/// unknown list/service id. Split out from `apply_service_status` so it's unit-testable without an
-/// `AppHandle`.
+/// Pure rollup: replace the Service in `list_id`, recompute every List's `all_down` and the overall
+/// Severity (writing them back into `snap`), and return the Status delta to emit. `None` on an
+/// unknown list/service id. Split out from `land` so it's unit-testable without an `AppHandle`.
+///
+/// While a one-off check is in flight the rollups stay as they were. A settled snapshot with a
+/// `Checking` endpoint means exactly that (a round clears `settled` first), and rolling up around
+/// the placeholder would end a real alarm until the check is done.
 fn recompute_delta(snap: &mut Snapshot, list_id: &str, status: ServiceStatus) -> Option<ServiceDelta> {
-    let list = snap.lists.iter_mut().find(|l| l.id == list_id)?;
-    let slot = list.services.iter_mut().find(|s| s.id == status.id)?;
+    let index = snap.lists.iter().position(|l| l.id == list_id)?;
+    let slot = snap.lists[index].services.iter_mut().find(|s| s.id == status.id)?;
     *slot = status.clone();
 
-    list.all_down = crate::models::list_all_down(&list.services);
-    let list_all_down = list.all_down; // read before releasing the &mut for the overall recompute
-
-    let overall = crate::probe::overall_severity(&snap.lists);
-    snap.overall = overall;
-    let cut_off = crate::probe::is_cut_off(&snap.lists);
-    snap.cut_off = cut_off;
     // Written back into the stored Snapshot as well as the delta: the WAN task emits that stored
-    // Snapshot wholesale on `status-update`, so a stale `settled` there would mislead the frontend.
+    // Snapshot wholesale on `status-update`, so a stale value there would mislead the frontend.
     let settled = crate::probe::is_settled(&snap.lists);
-    snap.settled = settled;
+    if settled || !snap.settled {
+        for list in snap.lists.iter_mut() {
+            list.all_down = crate::models::list_all_down(&list.services);
+        }
+        snap.overall = crate::probe::overall_severity(&snap.lists);
+        snap.cut_off = crate::probe::is_cut_off(&snap.lists);
+        snap.settled = settled;
+    }
 
     Some(ServiceDelta {
         list_id: list_id.to_string(),
         service: status,
-        list_all_down,
-        overall,
-        cut_off,
-        settled,
+        list_all_down: snap.lists[index].all_down,
+        overall: snap.overall,
+        cut_off: snap.cut_off,
+        settled: snap.settled,
     })
 }
 
@@ -425,7 +467,7 @@ fn recompute_delta(snap: &mut Snapshot, list_id: &str, status: ServiceStatus) ->
 /// Service. Called on startup and after every config mutation.
 ///
 /// Order matters: abort → bump generation → Checking → spawn. Bumping before the Checking paint
-/// means any old task still finishing its probe is dropped by `apply_service_status` instead of
+/// means any old task still finishing its probe is dropped by `land` instead of
 /// overwriting the Checking state with a result for the old config.
 ///
 /// ponytail: abort-all then respawn-all — mutations are rare and user-driven, so per-Service task
@@ -518,12 +560,14 @@ pub fn spawn_wan_task(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut seen = app.state::<AppState>().block_memory.epoch();
         loop {
+            drain(&mut signal_rx); // this fetch answers them
             let fetch_started = app.state::<AppState>().block_memory.epoch();
             // Clone client + providers out of the lock before awaiting.
             let (client, providers) = {
                 let state = app.state::<AppState>();
-                let cfg = state.config.lock().unwrap();
-                (state.wan_client.clone(), cfg.ip_providers.clone())
+                let client = state.clients.lock().unwrap().wan.clone();
+                let providers = state.config.lock().unwrap().ip_providers.clone();
+                (client, providers)
             };
 
             // Capture the fetch's own outcome — this (not whether a WAN IP is cached) drives the
@@ -550,27 +594,23 @@ pub fn spawn_wan_task(app: &AppHandle) {
                         let _ = state.probe_now.send(());
                     }
                 }
-                *wan = Some(info);
+                *wan = Some(crate::wan::keep_country(info, wan.as_ref()));
             }
 
             // Put the fresh WAN into the stored snapshot and emit it (under the snapshot lock, so
             // it can't overtake a later delta). The Service tasks own the lists.
-            let overall = {
+            {
                 let state = app.state::<AppState>();
                 let wan = state.wan.lock().unwrap().clone();
                 let mut guard = state.snapshot.lock().unwrap();
-                guard.as_mut().map(|snap| {
+                if let Some(snap) = guard.as_mut() {
                     snap.wan = wan;
                     let _ = app.emit(EVENT_STATUS, &*snap);
-                    (snap.overall, snap.cut_off, snap.settled)
-                })
-            };
-            if let Some((overall, cut_off, settled)) = overall {
-                crate::tray::update_icon(&app, overall, cut_off, settled);
+                }
             }
 
-            // Refresh on schedule; retry sooner after a failed fetch; wake on manual refresh or
-            // when the providers change.
+            // Refresh on schedule; retry sooner after a failed fetch; wake on a "probe now" signal
+            // or `wan_now`.
             let wait = next_wan_delay(last_ok);
             let state = app.state::<AppState>();
             tokio::select! {
@@ -585,31 +625,6 @@ pub fn spawn_wan_task(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn backoff_grows_with_streak_and_caps() {
-        let base = Duration::from_secs(5);
-        assert_eq!(backoff(base, 0), base, "streak 0 → base");
-        assert_eq!(backoff(base, 1), Duration::from_secs(10), "doubles each step");
-        assert_eq!(backoff(base, 2), Duration::from_secs(20));
-        // 2^4 = 16× → 80s, still under the 120s ceiling.
-        assert_eq!(backoff(base, 4), Duration::from_secs(80));
-        // Shift is capped at MAX_SHIFT, so streak 9 == streak 4 here.
-        assert_eq!(backoff(base, 9), backoff(base, 4));
-        // A larger base hits the ceiling.
-        assert_eq!(backoff(Duration::from_secs(60), 4), BACKOFF_CEILING);
-    }
-
-    /// A base above the ceiling is never shortened by backoff (A07): 600s stays 600s.
-    #[test]
-    fn backoff_never_shortens_a_long_base() {
-        for secs in [120, 600] {
-            let base = Duration::from_secs(secs);
-            assert_eq!(backoff(base, 0), base);
-            assert_eq!(backoff(base, 4), base);
-        }
-        assert_eq!(backoff(Duration::from_secs(60), 0), Duration::from_secs(60));
-    }
 
     #[test]
     fn base_interval_picks_by_criticality_and_floors() {
@@ -654,9 +669,12 @@ mod tests {
             endpoints: vec![EndpointStatus {
                 id: format!("{id}-e"),
                 host: "h".into(),
+                port: 443,
                 state,
                 latency_ms: None,
                 cause: None,
+                reason: None,
+                checked_at: None,
             }],
         }
     }
@@ -676,6 +694,7 @@ mod tests {
             wan: None,
             cut_off: false,
             settled: true,
+            via_proxy: false,
         }
     }
 
@@ -712,7 +731,7 @@ mod tests {
                 host: format!("h{i}"),
                 state: *s,
                 latency_ms: Some(10 + i as u64),
-                cause: None,
+                ..svc("e", *s).endpoints.remove(0)
             })
             .collect();
         ServiceStatus {
@@ -750,6 +769,7 @@ mod tests {
             country_code: "US".into(),
             country_name: "United States".into(),
             flag_emoji: String::new(),
+            checked_at: 0,
         };
         let (a, b) = (wan("1.1.1.1"), wan("2.2.2.2"));
         assert!(!memory_stale_after_lookup(None, &a, 0, 0), "first lookup: the memory starts empty");
@@ -796,7 +816,7 @@ mod tests {
         use ServiceState::*;
         // A group mid-check: e1 is being re-checked, the others are settled.
         let mid = checking_status(&group(&[Up, Down, Up]), Some("e1"));
-        let fresh = EndpointStatus { id: "e1".into(), host: "h1".into(), state: Up, latency_ms: Some(42), cause: None };
+        let fresh = EndpointStatus { id: "e1".into(), latency_ms: Some(42), ..svc("e", Up).endpoints.remove(0) };
 
         let merged = merge_endpoint(&mid, &fresh);
         assert_eq!(merged.endpoints[1].state, Up);
@@ -804,11 +824,11 @@ mod tests {
         assert_eq!(merged.state, Up, "all Up now");
 
         // …and when it is still Down, the group stays Down.
-        let still = EndpointStatus { id: "e1".into(), host: "h1".into(), state: Down, latency_ms: None, cause: None };
+        let still = EndpointStatus { id: "e1".into(), latency_ms: None, ..svc("e", Down).endpoints.remove(0) };
         assert_eq!(merge_endpoint(&mid, &still).state, Down);
 
         // A result for an endpoint that is gone (edited meanwhile) changes nothing.
-        let gone = EndpointStatus { id: "zzz".into(), host: "x".into(), state: Down, latency_ms: None, cause: None };
+        let gone = EndpointStatus { id: "zzz".into(), latency_ms: None, ..svc("e", Down).endpoints.remove(0) };
         assert_eq!(shape(&merge_endpoint(&group(&[Up, Up, Up]), &gone)), shape(&group(&[Up, Up, Up])));
     }
 
@@ -829,7 +849,7 @@ mod tests {
         assert_eq!(marked.overall, Severity::Green);
         assert!(!marked.cut_off && !marked.list_all_down);
 
-        let fresh = EndpointStatus { id: "e1".into(), host: "h1".into(), state: Up, latency_ms: Some(30), cause: None };
+        let fresh = EndpointStatus { id: "e1".into(), latency_ms: Some(30), ..svc("e", Up).endpoints.remove(0) };
         let merged = merge_endpoint(&snap.lists[0].services[0].clone(), &fresh);
         let landed = recompute_delta(&mut snap, "l1", merged).unwrap();
         assert_eq!(landed.service.state, Up);
@@ -852,6 +872,13 @@ mod tests {
         assert!(marked.list_all_down && snap.lists[0].all_down);
         assert_eq!(marked.overall, Severity::Red);
         assert!(marked.settled);
+
+        // Both services re-checked (a click on the list): the alarm holds until the last lands.
+        mark_checking(&mut snap, "l1", "b", None).unwrap();
+        let first = recompute_delta(&mut snap, "l1", svc("a", Up)).unwrap();
+        assert!(first.cut_off && first.list_all_down && first.settled, "b is still out");
+        let last = recompute_delta(&mut snap, "l1", svc("b", Down)).unwrap();
+        assert!(!last.cut_off && !last.list_all_down && last.settled, "a answered");
     }
 
     #[test]
@@ -890,13 +917,11 @@ mod tests {
     }
 
     #[test]
-    fn stale_generation_result_is_dropped() {
-        let mut snap = snap_with(true, vec![svc("a", ServiceState::Checking)]);
-        assert!(accept_result(&mut snap, 2, 1, "l1", svc("a", ServiceState::Down)).is_none());
-        assert_eq!(snap.lists[0].services[0].state, ServiceState::Checking, "snapshot untouched");
-
-        assert!(accept_result(&mut snap, 2, 2, "l1", svc("a", ServiceState::Down)).is_some());
-        assert_eq!(snap.lists[0].services[0].state, ServiceState::Down);
+    fn a_result_from_before_a_respawn_or_a_new_round_is_dropped() {
+        let at = |generation, round| Origin { generation, round };
+        assert_eq!(outdated(at(2, 5), at(1, 4)), Some(Landing::Dropped), "the config changed");
+        assert_eq!(outdated(at(2, 5), at(2, 4)), Some(Landing::OldRound), "Refresh or a network change");
+        assert_eq!(outdated(at(2, 5), at(2, 5)), None);
     }
 
     #[test]

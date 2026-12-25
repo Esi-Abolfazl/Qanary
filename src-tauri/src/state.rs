@@ -4,7 +4,12 @@
 //! All fields use `std::sync::Mutex`. We only ever clone the data out of a lock and drop the guard
 //! *before* awaiting, so the locks are never held across an `.await`. (`commands::commit` holds
 //! the config lock across a blocking file save on purpose, so disk order = memory order.)
+//!
+//! Lock order, outermost first: the tray's icon lock, `snapshot`, `clients`, `config`. `wan` and
+//! the block memory are taken inside `snapshot` too, never around it. Whoever holds one of these
+//! may only take a later one.
 
+use crate::clients::Clients;
 use crate::models::{Config, Snapshot, WanInfo};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -17,14 +22,8 @@ pub struct AppState {
     pub config: Mutex<Config>,
     /// Where `config.json` lives (inside the per-app config dir).
     pub config_path: PathBuf,
-    /// HTTP client for probe HEADs. Never follows redirects: any HTTPS answer (a 3xx included)
-    /// proves the host is reachable, and following it could land on a filtered host and read as
-    /// Blocked (audit A08).
-    /// ponytail: no automated test — proving it needs a local TLS server; the policy is one line
-    /// in `lib.rs`. Add an integration test if probe HTTP handling grows.
-    pub probe_client: reqwest::Client,
-    /// HTTP client for the WAN lookup; follows redirects (IP providers may redirect).
-    pub wan_client: reqwest::Client,
+    /// HTTP clients for the probes and the WAN lookup (`clients::rebuild` replaces them).
+    pub clients: Mutex<Clients>,
     /// Most recent probe snapshot, served to the UI on startup via `get_snapshot`.
     pub snapshot: Mutex<Option<Snapshot>>,
     /// Last known WAN info, refreshed on a slower cadence than probes.
@@ -42,12 +41,17 @@ pub struct AppState {
     /// `abort()` only lands at an await, so a task already past its probe could otherwise
     /// overwrite the fresh Checking snapshot with a result for the old config.
     pub generation: AtomicU64,
+    /// The probe round, bumped by every Checking paint under the snapshot lock. A result whose
+    /// probe started in an older round describes the network from before a Refresh or a network
+    /// change, so it is dropped.
+    pub round: AtomicU64,
     /// Sites known to block this IP (ADR-0051). Cleared when the IP or the network changes or the
     /// internet drops, so a block is asked about once, not on every refresh.
     pub block_memory: crate::probe::BlockMemory,
     /// Whether the last snapshot was cut off; the memory is cleared on the way in.
     pub was_cut_off: AtomicBool,
-    /// Wakes the WAN task early, e.g. when the IP providers change.
+    /// Wakes the WAN task early: the IP providers or the proxy setting changed, or a list went
+    /// down or came back (a VPN on the router can change the IP with no local network event).
     pub wan_now: Notify,
     /// Set at startup when `config.json` was unusable and moved aside; taken once by the UI.
     pub load_warning: Mutex<Option<String>>,

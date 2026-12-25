@@ -38,7 +38,7 @@ pub fn load(path: &Path) -> (Config, Option<String>) {
     }
     migrate(&mut cfg);
     normalize_alerts(&mut cfg);
-    if repair_legacy_hosts(&mut cfg) > 0 {
+    if repair_legacy_hosts(&mut cfg) + repair_duplicate_ids(&mut cfg) > 0 {
         if let Err(e) = save(path, &cfg) {
             eprintln!("qanary: repaired config but couldn't save it ({e}); will retry on next change");
         }
@@ -94,6 +94,29 @@ pub fn repair_legacy_hosts(cfg: &mut Config) -> usize {
     fixed
 }
 
+/// Give every list, service or endpoint whose id was already used a fresh one: a service block
+/// copied by hand keeps its id, and every result would then land on the first copy while the
+/// second stayed on Checking for good. Returns how many ids it changed. Load only: `validate`
+/// refuses such a file on import.
+fn repair_duplicate_ids(cfg: &mut Config) -> usize {
+    let mut seen = HashSet::new();
+    let mut fixed = 0;
+    let mut unique = |id: &mut String| {
+        if !seen.insert(id.clone()) {
+            *id = uuid::Uuid::new_v4().to_string();
+            fixed += 1;
+        }
+    };
+    for list in cfg.lists.iter_mut() {
+        unique(&mut list.id);
+        for svc in list.services.iter_mut() {
+            unique(&mut svc.id);
+            svc.endpoints.iter_mut().for_each(|ep| unique(&mut ep.id));
+        }
+    }
+    fixed
+}
+
 /// Move an unusable config aside so no later `save` can overwrite it, and fall back to defaults.
 fn quarantine(path: &Path, reason: &str) -> (Config, Option<String>) {
     let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
@@ -119,6 +142,7 @@ fn quarantine(path: &Path, reason: &str) -> (Config, Option<String>) {
 /// Adding a new migration step:
 ///   1. Bump `CURRENT_SCHEMA` in `models.rs`.
 ///   2. Add a new `match` arm here for the old version number.
+///
 /// Additive fields with `#[serde(default)]` do NOT need a step — serde fills the default.
 pub fn migrate(cfg: &mut Config) {
     while cfg.schema_version < CURRENT_SCHEMA {
@@ -140,6 +164,15 @@ pub fn migrate(cfg: &mut Config) {
                             svc.port = None;
                         }
                     }
+                }
+            }
+            1 => {
+                // Step 1→2: the default IP providers now start with the foreign ones. Only an
+                // untouched default list moves; one the user edited keeps its order.
+                const OLD_DEFAULT: [&str; 4] =
+                    ["ip.shecan.ir", "ifconfig.me/ip", "api.ipify.org", "ipify.ir"];
+                if cfg.ip_providers == OLD_DEFAULT {
+                    cfg.ip_providers = models::default_ip_providers();
                 }
             }
             _ => break, // unknown future version — stop; import_config rejects these
@@ -317,8 +350,8 @@ mod tests {
     /// The runner must NOT infinite-loop on a future version.
     #[test]
     fn migrate_stops_on_unknown_version() {
-        let mut cfg = Config::default();
-        cfg.schema_version = CURRENT_SCHEMA + 5; // simulate a newer-app config
+        // Simulate a newer-app config.
+        let mut cfg = Config { schema_version: CURRENT_SCHEMA + 5, ..Config::default() };
         migrate(&mut cfg);
         // Must still be above CURRENT_SCHEMA — the _ arm breaks without touching it.
         assert!(cfg.schema_version > CURRENT_SCHEMA);
@@ -341,11 +374,13 @@ mod tests {
     /// volume again restores exactly the directions the user had configured (ADR-0028).
     #[test]
     fn normalize_alerts_zero_volume_keeps_sound_flags() {
-        let mut cfg = Config::default();
-        cfg.notify_volume = 0;
-        cfg.down_sound = true;
-        cfg.up_sound = true;
-        cfg.blocked_sound = true;
+        let mut cfg = Config {
+            notify_volume: 0,
+            down_sound: true,
+            up_sound: true,
+            blocked_sound: true,
+            ..Config::default()
+        };
 
         normalize_alerts(&mut cfg);
 
@@ -358,9 +393,7 @@ mod tests {
     /// An out-of-range volume is clamped, and the sound flags are never touched.
     #[test]
     fn normalize_alerts_clamps_without_touching_flags() {
-        let mut cfg = Config::default();
-        cfg.notify_volume = 137;
-        cfg.down_sound = true;
+        let mut cfg = Config { notify_volume: 137, down_sound: true, ..Config::default() };
 
         normalize_alerts(&mut cfg);
 
@@ -372,11 +405,13 @@ mod tests {
     /// turning every sound alert off and back on.
     #[test]
     fn normalize_alerts_keeps_volume_when_all_flags_off() {
-        let mut cfg = Config::default();
-        cfg.notify_volume = 100;
-        cfg.down_sound = false;
-        cfg.up_sound = false;
-        cfg.blocked_sound = false;
+        let mut cfg = Config {
+            notify_volume: 100,
+            down_sound: false,
+            up_sound: false,
+            blocked_sound: false,
+            ..Config::default()
+        };
 
         normalize_alerts(&mut cfg);
 
@@ -389,8 +424,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("qanary-volume-{}", uuid::Uuid::new_v4()));
         let path = dir.join("config.json");
 
-        let mut original = Config::default();
-        original.notify_volume = 137;
+        let original = Config { notify_volume: 137, ..Config::default() };
         save(&path, &original).expect("save");
 
         assert_eq!(load(&path).0.notify_volume, 100);
@@ -447,8 +481,7 @@ mod tests {
     fn future_schema_is_quarantined() {
         let dir = temp_dir("future");
         let path = dir.join("config.json");
-        let mut newer = Config::default();
-        newer.schema_version = CURRENT_SCHEMA + 1;
+        let newer = Config { schema_version: CURRENT_SCHEMA + 1, ..Config::default() };
         save(&path, &newer).unwrap();
 
         let (cfg, warning) = load(&path);
@@ -566,6 +599,26 @@ mod tests {
         assert_eq!(repair_legacy_hosts(&mut cfg), 0);
         assert_eq!(cfg.lists[0].services[0].label, "Work: VPN");
         assert_eq!(repair_legacy_hosts(&mut Config::default()), 0);
+    }
+
+    /// A service block copied by hand keeps its ids; every result then lands on the first copy and
+    /// the second stays on Checking, so no snapshot settles and no alert ever fires.
+    #[test]
+    fn load_gives_repeated_ids_a_fresh_one() {
+        let dir = temp_dir("dup-ids");
+        let path = dir.join("config.json");
+        let mut dup = Config::default();
+        let copy = dup.lists[0].services[0].clone();
+        let first = copy.id.clone();
+        dup.lists[0].services.push(copy);
+        save(&path, &dup).unwrap();
+
+        let (cfg, warning) = load(&path);
+        assert!(warning.is_none());
+        validate(&cfg).unwrap();
+        assert_eq!(cfg.lists[0].services[0].id, first, "the first copy keeps its id");
+        validate(&load(&path).0).unwrap();
+        fs::remove_dir_all(&dir).ok();
     }
 
     /// Load repairs and persists, so the fix survives a restart without any other write.

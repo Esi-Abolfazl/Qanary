@@ -11,13 +11,14 @@
 //! Two detection layers feed a shared `tokio::sync::mpsc` channel:
 //!
 //! 1. **`if-watch`** (all platforms): wraps OS-native interface events — netlink on Linux,
-//!    `NotifyIpInterfaceChange` on Windows. On macOS it falls back to a ~10 s poll (no event
-//!    backend), so it serves only as a cheap backstop there.
+//!    `NotifyIpInterfaceChange` on Windows, SCDynamicStore on macOS, where it sees address changes
+//!    only and serves as a cheap backstop.
 //!
 //! 2. **SCDynamicStore** (`#[cfg(target_os = "macos")]`): the primary macOS source. Watches
 //!    `State:/Network/Global/IPv4`, `State:/Network/Interface/.*/IPv4`, and
 //!    `State:/Network/Service/.*/IPv4` — catching wifi/ethernet interface changes AND split-tunnel
-//!    VPN route changes that don't change interface IPs. Latency ≈ 1 s.
+//!    VPN route changes that don't change interface IPs. Also the global DNS and proxy settings.
+//!    Latency ≈ 1 s.
 //!    The SCDynamicStore callback API requires a `CFRunLoop`. This does not exist on tokio worker
 //!    threads, so the watcher runs on a dedicated OS thread with its own `CFRunLoop`.
 //!
@@ -49,7 +50,7 @@ pub fn spawn_netwatch_task(app: &AppHandle) {
     // Consumer: waits for events, debounces, then triggers a probe round.
     spawn_debounce_loop(app.clone(), rx);
 
-    // Producer 1 — all platforms (event-driven on Linux/Windows; ~10 s poll on macOS).
+    // Producer 1: all platforms.
     spawn_ifwatch_watcher(tx.clone());
 
     // Producer 2 — macOS only (event-driven SCDynamicStore; primary mac source).
@@ -59,8 +60,8 @@ pub fn spawn_netwatch_task(app: &AppHandle) {
 
 // ── Trigger ──────────────────────────────────────────────────────────────────
 
-/// Fire one probe round: the same refresh as the orb, the tray and the app menu, after forgetting
-/// what was read about CDN block pages (the IP may have changed).
+/// Fire one probe round: the same refresh as the orb, the tray and the app menu, after rebuilding
+/// the HTTP clients and forgetting what was read about CDN block pages (the IP may have changed).
 fn trigger(app: &AppHandle) {
     eprintln!("netwatch: probe triggered"); // observable signal for §5 manual smoke tests
     crate::commands::refresh_in_background(app);
@@ -104,7 +105,6 @@ fn spawn_debounce_loop(app: AppHandle, mut rx: mpsc::Receiver<()>) {
 /// Drive the `if-watch` interface-event stream and forward each event into the debounce channel.
 ///
 /// Uses `if_watch::tokio::IfWatcher`, which implements `futures_core::Stream<Item = io::Result<IfEvent>>`.
-/// On macOS this is a ~10 s polling backstop; on Linux/Windows it is event-driven.
 ///
 /// On any error, logs and exits (the other watcher + interval timer keep the app alive).
 fn spawn_ifwatch_watcher(tx: mpsc::Sender<()>) {
@@ -121,6 +121,14 @@ fn spawn_ifwatch_watcher(tx: mpsc::Sender<()>) {
         // Pin on the stack: Stream::poll_next requires Pin<&mut Self>.
         // tokio::pin! is available without the futures crate.
         tokio::pin!(watcher);
+
+        // The macOS backend queues an event for every address that is already there. Launch probes
+        // everything anyway, so they are not a change. Linux and Windows list theirs only once
+        // polled, mixed with real events, so there this count is 0 and launch still probes twice.
+        let already_there = watcher.iter().count();
+        for _ in 0..already_there {
+            watcher.next().await;
+        }
 
         loop {
             match watcher.next().await {
@@ -151,10 +159,12 @@ fn spawn_ifwatch_watcher(tx: mpsc::Sender<()>) {
 ///
 /// Monitors:
 /// - `State:/Network/Global/IPv4`           — default route / primary interface (wifi on/off,
-///                                            ethernet plug/unplug)
+///   ethernet plug/unplug)
+/// - `State:/Network/Global/DNS`            : the DNS servers (an anti-sanction resolver)
+/// - `State:/Network/Global/Proxies`        : the system proxy (a VPN client in proxy mode)
 /// - `State:/Network/Interface/.*/IPv4`     — per-interface IP changes (tunnels, aliases)
 /// - `State:/Network/Service/.*/IPv4`       — per-service route changes (split-tunnel VPNs
-///                                            that add routes without changing interface IPs)
+///   that add routes without changing interface IPs)
 ///
 /// The `SCDynamicStore` callback requires a `CFRunLoop` that does NOT exist on tokio worker
 /// threads. We run this entire watcher on its own `std::thread` with `CFRunLoop::run_current()`.
@@ -198,6 +208,8 @@ fn spawn_sc_watcher(tx: mpsc::Sender<()>) {
         // Exact keys (literal match):
         let keys: CFArray<CFString> = CFArray::from_CFTypes(&[
             CFString::new("State:/Network/Global/IPv4"),
+            CFString::new("State:/Network/Global/DNS"),
+            CFString::new("State:/Network/Global/Proxies"),
         ]);
 
         // Pattern keys (shell-glob style; '.*' matches any sub-path segment):

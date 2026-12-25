@@ -4,13 +4,13 @@
 //! `IpAddr::from_str`. First valid IP wins. Then geolocate that IP via ipwho.is
 //! for country/flag (egress-independent — the IP is explicit in the URL).
 
-use crate::models::WanInfo;
+use crate::models::{now_ms, WanInfo};
 use serde::Deserialize;
 use std::net::IpAddr;
 use std::time::Duration;
 
 /// Per-provider request timeout. Keeps total WAN resolution fast even when
-/// one provider hangs: 3 providers × 4 s = 12 s worst case instead of 15 s+.
+/// providers hang: 4 default providers × 4 s = 16 s worst case instead of 20 s.
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Convert a 2-letter ISO country code into its flag emoji (e.g. "IR" → 🇮🇷).
@@ -46,7 +46,18 @@ pub async fn fetch_wan(client: &reqwest::Client, providers: &[String]) -> Option
         country_code: String::new(),
         country_name: String::new(),
         flag_emoji: String::new(),
+        checked_at: now_ms(),
     }))
+}
+
+/// Keep the known country when a fresh lookup found the same IP but couldn't geolocate it.
+pub fn keep_country(fresh: WanInfo, prev: Option<&WanInfo>) -> WanInfo {
+    match prev {
+        Some(p) if fresh.country_code.is_empty() && p.ip == fresh.ip => {
+            WanInfo { checked_at: fresh.checked_at, ..p.clone() }
+        }
+        _ => fresh,
+    }
 }
 
 /// Try each provider in order. Providers are stored without scheme; prepend https://.
@@ -79,6 +90,7 @@ async fn geolocate(client: &reqwest::Client, ip: &str) -> Option<WanInfo> {
         ip: ip.to_string(),
         country_name: resp.country,
         country_code: resp.country_code,
+        checked_at: now_ms(),
     })
 }
 

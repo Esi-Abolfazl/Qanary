@@ -3,8 +3,9 @@
 //! `build_tray` creates the menu-bar icon and wires all interactions:
 //!   - Icon colour and shape reflect `Severity` (green / amber / red), drawn as rings or a
 //!     heartbeat (`StatusIcon`), bare or cut out of a filled plate.
-//!   - Left-click → toggle main window.
+//!   - Left-click → hide the main window if it is in front, else show it.
 //!   - Context menu → Show / Hide · Refresh now · Quit.
+//!
 //! Icon pixels are generated at runtime — no binary asset files.
 //!
 //! Call `build_tray` once inside `setup()` **before** the first `emit_checking`
@@ -14,7 +15,7 @@ use crate::models::{Severity, StatusIcon};
 use crate::tray_menu::{list_lines, Dot, ListLine};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{
     image::Image,
     menu::{IconMenuItem, Menu, MenuItem, PredefinedMenuItem},
@@ -22,9 +23,9 @@ use tauri::{
     AppHandle, Manager,
 };
 
-/// Generation counter for the breathing animation. `update_checking` claims the next
-/// value and animates while it stays current; a later settled `update_icon` or `update_checking`
-/// bumps it, which stops the previous loop. (Lets us cancel without channels.)
+/// Generation counter for the breathing animation. `breathe` claims the next
+/// value and animates while it stays current; a settled `update_icon` bumps it, which stops the
+/// loop. (Lets us cancel without channels.)
 static ANIM_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// The icon look in force (an index into `ALL_STYLES`). Set from the config at startup and whenever
@@ -38,6 +39,11 @@ static CHECKING: AtomicBool = AtomicBool::new(false);
 /// The last settled state (severity, cut-off), kept so a style change can redraw the icon
 /// without waiting for the next probe result. `None` until the first result lands.
 static LAST: Mutex<Option<(Severity, bool)>> = Mutex::new(None);
+
+/// Held while `update_icon` reads the snapshot and writes `ANIM_GEN`, `CHECKING` and `LAST`, so two
+/// results that land together can't apply in the wrong order. Never held across a call that waits
+/// on the main thread.
+static ICON: Mutex<()> = Mutex::new(());
 
 /// The four looks: the status icon (shared with the orb), bare or cut out of a filled plate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -172,6 +178,10 @@ fn split(style: TrayStyle) -> (Glyph, bool) {
     }
 }
 
+/// A gap in an arc, as (`a`, `b`, `radius`): nothing is drawn within `radius` of the segment
+/// from `a` to `b` (already in box units), so a shape drawn over the arc does not run into it.
+type Gap = ((f32, f32), (f32, f32), f32);
+
 /// One shape. `a` is its opacity. `dash` = (on, off) lengths in box units.
 enum Prim {
     /// A circle outline around the box centre. `round`: the dashes have round ends, so a dash
@@ -187,8 +197,6 @@ enum Prim {
     Dot { x: f32, y: f32, r: f32, a: f32 },
     /// A solid, round-ended part of a circle outline around (`cx`, `cy`): `span` radians from
     /// angle `from`, both clockwise on screen from 3 o'clock, like an SVG arc with sweep-flag 1.
-    /// `clear`: a gap — nothing is drawn within `radius` of the segment `a`–`b` (already in box
-    /// units), so a shape drawn over the arc does not run into it.
     Arc {
         cx: f32,
         cy: f32,
@@ -197,7 +205,7 @@ enum Prim {
         a: f32,
         from: f32,
         span: f32,
-        clear: Option<((f32, f32), (f32, f32), f32)>,
+        clear: Option<Gap>,
     },
 }
 
@@ -493,21 +501,47 @@ fn draw_icon(
     tauri::image::Image::new_owned(rgba, SIZE, SIZE)
 }
 
-/// Show the snapshot on the icon. While a probe round is in flight (`!settled`, the same flag the
-/// in-app orb's busy reads) it keeps breathing; a settled snapshot draws its status and stops the
-/// breathing. No-op if the tray doesn't exist yet.
-pub fn update_icon(app: &AppHandle, sev: Severity, cut_off: bool, settled: bool) {
-    match icon_action(settled, CHECKING.load(Ordering::SeqCst)) {
-        IconAction::KeepBreathing => refresh_menu(app),
-        IconAction::Breathe => update_checking(app),
-        IconAction::Draw => {
+/// Show the live snapshot on the icon and in the menu. While a probe round is in flight
+/// (`!settled`, the same flag the in-app orb's busy reads) the icon breathes; a settled snapshot
+/// draws its status and stops the breathing. No-op before the first snapshot.
+/// Must be called with the snapshot lock *released* (it takes it).
+pub fn update_icon(app: &AppHandle) {
+    let (action, generation) = {
+        let _icon = ICON.lock().unwrap();
+        let state = app.state::<crate::state::AppState>();
+        let live = state.snapshot.lock().unwrap().as_ref().map(|s| (s.overall, s.cut_off, s.settled));
+        let Some((sev, cut_off, settled)) = live else { return };
+        let action = icon_action(settled, CHECKING.load(Ordering::SeqCst));
+        if action != IconAction::KeepBreathing {
             ANIM_GEN.fetch_add(1, Ordering::SeqCst); // stop any breathing loop
-            CHECKING.store(false, Ordering::SeqCst);
-            *LAST.lock().unwrap() = Some((sev, cut_off));
-            set_tray_image(app, settled_icon(sev, cut_off, current_style()));
-            refresh_menu(app);
+            CHECKING.store(!settled, Ordering::SeqCst);
         }
+        if settled {
+            *LAST.lock().unwrap() = Some((sev, cut_off));
+        }
+        (action, ANIM_GEN.load(Ordering::SeqCst))
+    };
+    match action {
+        IconAction::KeepBreathing => {}
+        IconAction::Breathe => breathe(app, generation),
+        IconAction::Draw => redraw_settled(app),
     }
+    refresh_menu(app);
+}
+
+/// Draw the last settled state, unless a round is breathing. The state is read on the main thread
+/// at the moment it is drawn, so whichever call runs last draws the latest one.
+fn redraw_settled(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if CHECKING.load(Ordering::SeqCst) {
+            return;
+        }
+        let last = *LAST.lock().unwrap();
+        if let Some((sev, cut_off)) = last {
+            set_tray_image(&handle, settled_icon(sev, cut_off, current_style()));
+        }
+    });
 }
 
 #[derive(Debug, PartialEq)]
@@ -530,7 +564,7 @@ fn icon_action(settled: bool, breathing: bool) -> IconAction {
     }
 }
 
-/// Set the icon look before the tray exists (startup). Draws nothing.
+/// Store the icon look. Draws nothing: at startup the tray doesn't exist yet.
 pub fn init_style(icon: StatusIcon, filled: bool) {
     STYLE.store(style_id(TrayStyle::of(icon, filled)), Ordering::SeqCst);
 }
@@ -538,24 +572,13 @@ pub fn init_style(icon: StatusIcon, filled: bool) {
 /// Switch the icon look live (Settings, import, reset). Redraws at once from the last settled
 /// state; while a probe round is breathing the next frame picks the new look up by itself.
 pub fn set_style(app: &AppHandle, icon: StatusIcon, filled: bool) {
-    let style = TrayStyle::of(icon, filled);
-    STYLE.store(style_id(style), Ordering::SeqCst);
-    if CHECKING.load(Ordering::SeqCst) {
-        return;
-    }
-    let last = *LAST.lock().unwrap();
-    if let Some((sev, cut_off)) = last {
-        set_tray_image(app, settled_icon(sev, cut_off, style));
-    }
+    init_style(icon, filled);
+    redraw_settled(app);
 }
 
-/// Start the busy/checking state: the All-clear picture breathing in busy yellow, mirroring the status
-/// button's `qbreathe`. Animates on a background task until a settled `update_icon`
-/// (the round settles) or `update_checking` supersedes it.
-pub fn update_checking(app: &AppHandle) {
-    let generation = ANIM_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    CHECKING.store(true, Ordering::SeqCst);
-    refresh_menu(app); // lists may have been added, renamed or removed
+/// The busy/checking animation: the All-clear picture breathing in busy yellow, mirroring the
+/// status button's `qbreathe`. Runs on a background task until a settled `update_icon` stops it.
+fn breathe(app: &AppHandle, generation: u64) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut t: f32 = 0.0;
@@ -563,7 +586,14 @@ pub fn update_checking(app: &AppHandle) {
         while ANIM_GEN.load(Ordering::SeqCst) == generation {
             // Breathe opacity 0.45 → 1.0 and back, like qbreathe's scale/opacity.
             let pulse = 0.45 + 0.55 * (0.5 - 0.5 * t.cos());
-            set_tray_image(&app, checking_frame(current_style(), pulse));
+            let (handle, frame) = (app.clone(), checking_frame(current_style(), pulse));
+            // Checked again where it is drawn: a frame queued behind the settled icon must not
+            // paint over it.
+            let _ = app.run_on_main_thread(move || {
+                if ANIM_GEN.load(Ordering::SeqCst) == generation {
+                    set_tray_image(&handle, frame);
+                }
+            });
             t += 0.5;
             tokio::time::sleep(Duration::from_millis(90)).await;
         }
@@ -649,9 +679,10 @@ pub fn refresh_menu(app: &AppHandle) {
     });
 }
 
-/// Show + focus the main window (never hides it) — a list row was clicked.
-fn show_window(app: &AppHandle) {
+/// Show + focus the main window (never hides it).
+pub fn show_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize(); // focusing a minimized window does nothing
         let _ = win.show();
         let _ = win.set_focus();
     }
@@ -663,10 +694,71 @@ fn toggle_window(app: &AppHandle) {
         if win.is_visible().unwrap_or(false) {
             let _ = win.hide();
         } else {
-            let _ = win.show();
-            let _ = win.set_focus();
+            show_window(app);
         }
     }
+}
+
+/// When the main window last lost focus.
+static BLURRED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn note_blur() {
+    *BLURRED_AT.lock().unwrap() = Some(Instant::now());
+}
+
+/// A click on the icon: hide the window only when the user can see it. One behind other windows, or
+/// on another Space, also counts as visible, so ask for focus. The click itself can take the focus
+/// first (it does on Windows), so a window that lost it a moment ago still counts.
+fn icon_clicked(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else { return };
+    let just_blurred =
+        BLURRED_AT.lock().unwrap().is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+    if win.is_visible().unwrap_or(false) && (just_blurred || win.is_focused().unwrap_or(false)) {
+        let _ = win.hide();
+    } else {
+        show_window(app);
+    }
+}
+
+/// Build and register the tray icon and its context menu.
+///
+/// Must be called once inside `setup()`, before the first `emit_checking`.
+pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    // Starts with just the fixed actions; the list rows arrive with the first snapshot
+    // (`refresh_menu`).
+    let menu = build_menu(app, &[])?;
+
+    TrayIconBuilder::with_id("main")
+        .icon(settled_icon(Severity::Green, false, current_style()))
+        // macOS renders tray icons as monochrome template images by default, which
+        // strips the colour. Keep our RGBA colours so the traffic-light reads.
+        .icon_as_template(false)
+        .menu(&menu)
+        // macOS shows the menu on left-click by default; we want click = toggle window.
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            ID_SHOW_HIDE => toggle_window(app),
+            ID_REFRESH => crate::commands::refresh_now(app.clone()),
+            ID_QUIT => app.exit(0),
+            // A list row: bring the app up so the list can be looked at.
+            id if id.starts_with(ID_LIST_PREFIX) => show_window(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            // Click fires for both press and release; handle only Up to avoid
+            // acting twice per click.
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                icon_clicked(tray.app_handle());
+            }
+        })
+        .build(app)?;
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -974,45 +1066,4 @@ mod tests {
             std::fs::write(format!("{dir}/{style:?}-busy.rgba"), checking_frame(style, 1.0).rgba()).unwrap();
         }
     }
-}
-
-/// Build and register the tray icon and its context menu.
-///
-/// Must be called once inside `setup()`, before the first `emit_checking`.
-pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    // Starts with just the fixed actions; the list rows arrive with the first snapshot
-    // (`refresh_menu`).
-    let menu = build_menu(app, &[])?;
-
-    TrayIconBuilder::with_id("main")
-        .icon(settled_icon(Severity::Green, false, current_style()))
-        // macOS renders tray icons as monochrome template images by default, which
-        // strips the colour. Keep our RGBA colours so the traffic-light reads.
-        .icon_as_template(false)
-        .menu(&menu)
-        // macOS shows the menu on left-click by default; we want click = toggle window.
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            ID_SHOW_HIDE => toggle_window(app),
-            ID_REFRESH => crate::commands::refresh_now(app.clone()),
-            ID_QUIT => app.exit(0),
-            // A list row: bring the app up so the list can be looked at.
-            id if id.starts_with(ID_LIST_PREFIX) => show_window(app),
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            // Click fires for both press and release; handle only Up to avoid
-            // toggling twice per click.
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                toggle_window(tray.app_handle());
-            }
-        })
-        .build(app)?;
-
-    Ok(())
 }
