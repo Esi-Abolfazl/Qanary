@@ -28,6 +28,8 @@ vi.mock("./api", () => ({
   exportConfig: vi.fn(),
   importConfig: vi.fn(),
   takeLoadWarning: vi.fn(),
+  bannerPermission: vi.fn(),
+  openNotificationSettings: vi.fn(),
 }));
 
 vi.mock("./update", () => ({
@@ -108,6 +110,8 @@ beforeEach(() => {
   vi.mocked(api.onStatusUpdate).mockResolvedValue(() => {});
   vi.mocked(api.onServiceUpdate).mockResolvedValue(() => {});
   vi.mocked(api.onMenuAction).mockResolvedValue(() => {});
+  vi.mocked(api.bannerPermission).mockResolvedValue("allowed");
+  vi.mocked(api.openNotificationSettings).mockResolvedValue();
   vi.mocked(api.refreshNow).mockResolvedValue();
   vi.mocked(api.checkNow).mockResolvedValue();
   vi.mocked(api.checkList).mockResolvedValue();

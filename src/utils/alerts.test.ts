@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Mock notify to prevent Tauri plugin-notification from loading
 vi.mock("./notify", () => ({ notify: vi.fn().mockResolvedValue(undefined) }));
 
-import { buildMessage, effectiveDir, fireBatch, observe, type Told } from "./alerts";
+import { buildMessage, effectiveDir, fireBatch, observe, type Armed, type Told } from "./alerts";
 import type { Config, ListStatus, ServiceState, Snapshot } from "../types";
 import { notify } from "./notify";
 
@@ -89,12 +89,13 @@ const configFor = (s: Snapshot, more: Partial<Config> = {}): Config => ({
   ...more,
 });
 
-const NONE: ReadonlySet<string> = new Set();
+const NONE: Armed = new Map();
 
 /** Tell the user about `next`, starting from `told` or from having seen `prev`. */
 function settle(prev: Snapshot | Told, next: Snapshot, config: Partial<Config> = {}): Told {
-  const before = "wan" in prev ? observe(null, prev) : prev;
-  return fireBatch(observe(before, next), next, NONE, configFor(next, config)).told;
+  const before = "wan" in prev ? observe(null, prev, null) : prev;
+  const seen = "wan" in prev ? prev : null;
+  return fireBatch(observe(before, next, seen), next, NONE, configFor(next, config), 0).told;
 }
 
 /** A user-given name as a notification carries it: direction-isolated. */
@@ -153,21 +154,21 @@ describe("buildMessage", () => {
   const iran = list("Iran", ["up", "up"], false);
 
   it("an outage names the list and what still works", () => {
-    expect(buildMessage("down", ["Global"], [down("Global"), iran])).toEqual({
+    expect(buildMessage("down", ["Global"], [down("Global"), iran], 0)).toEqual({
       title: "Outage",
       body: `${n("Global")} is unreachable. ${n("Iran")} still works.`,
     });
   });
 
   it("joins two names, and counts from three on", () => {
-    expect(buildMessage("down", ["A", "B"], [iran]).body).toContain(`${n("A")} and ${n("B")} are unreachable.`);
-    expect(buildMessage("down", ["A", "B", "C", "D"], [iran]).body).toContain(
+    expect(buildMessage("down", ["A", "B"], [iran], 0).body).toContain(`${n("A")} and ${n("B")} are unreachable.`);
+    expect(buildMessage("down", ["A", "B", "C", "D"], [iran], 0).body).toContain(
       `${n("A")}, ${n("B")} and 2 more are unreachable.`,
     );
   });
 
   it("Total outage only when no list has a working host", () => {
-    expect(buildMessage("down", ["Global"], [down("Global"), list("Iran", ["blocked"], false)])).toEqual({
+    expect(buildMessage("down", ["Global"], [down("Global"), list("Iran", ["blocked"], false)], 0)).toEqual({
       title: "Total outage",
       body: "None of your lists are working.",
     });
@@ -175,13 +176,13 @@ describe("buildMessage", () => {
 
   it("recovery names the lists, or all of them when there are several critical ones", () => {
     const [a, b] = [list("A", ["up"]), list("B", ["up"])];
-    expect(buildMessage("up", ["A"], [a]).body).toBe(`${n("A")} is back.`);
-    expect(buildMessage("up", ["A"], [a, down("B")]).body).toBe(`${n("A")} is back.`);
-    expect(buildMessage("up", ["A"], [a, b]).body).toBe("All critical lists are back.");
+    expect(buildMessage("up", ["A"], [a], 0).body).toBe(`${n("A")} is back.`);
+    expect(buildMessage("up", ["A"], [a, down("B")], 0).body).toBe(`${n("A")} is back.`);
+    expect(buildMessage("up", ["A"], [a, b], 0).body).toBe("All critical lists are back.");
   });
 
   it("blocked names each list", () => {
-    expect(buildMessage("blocked", ["Global"], [list("Global", ["blocked"]), iran])).toEqual({
+    expect(buildMessage("blocked", ["Global"], [list("Global", ["blocked"]), iran], 0)).toEqual({
       title: "Blocked",
       body: `${n("Global")} looks blocked. ${n("Iran")} still works.`,
     });
@@ -230,6 +231,17 @@ describe("fireBatch (alert precedence)", () => {
     expect(mockNotify.mock.calls.map(([title]) => title)).toEqual(["Blocked", "Blocked"]);
   });
 
+  it("an outage no channel could deliver is told once when one is on, and never blocks the next", () => {
+    const muted = { down_notify: false, blocked_notify: false, up_notify: false };
+    let told = settle(settle(up, down, muted), down, muted);
+    expect(mockNotify).not.toHaveBeenCalled();
+    for (let i = 0; i < 2; i++) told = settle(told, down);
+    expect(mockNotify.mock.calls.map(([title]) => title)).toEqual(["Total outage"]);
+    // A recovery nobody could hear is still taken in, so the next outage is news.
+    settle(settle(told, up, muted), down);
+    expect(mockNotify).toHaveBeenCalledTimes(2);
+  });
+
   it("already blocked does not fire again, not even by way of down", () => {
     let told = settle(up, blocked);
     for (const s of [down, blocked, down, blocked]) told = settle(told, s);
@@ -257,16 +269,16 @@ describe("fireBatch (alert precedence)", () => {
     settle(down, down);
     settle(snap([list("Iran", ["up"], false)]), snap([list("Iran", ["down"], false)]));
     settle(down, snap([list("Global", [])]));
-    const told = observe(observe(null, up), down);
-    fireBatch(told, down, NONE, { ...baseConfig, lists: [] });
+    const told = observe(observe(null, up, null), down, up);
+    fireBatch(told, down, NONE, { ...baseConfig, lists: [] }, 0);
     expect(mockNotify).not.toHaveBeenCalled();
   });
 
   it("uses the list's current name, not the snapshot's", () => {
-    const told = observe(observe(null, down), up);
+    const told = observe(observe(null, down, null), up, down);
     const config = configFor(up);
     config.lists[0].name = "Renamed";
-    fireBatch(told, up, NONE, config);
+    fireBatch(told, up, NONE, config, 0);
     expect(mockNotify).toHaveBeenCalledWith("Recovered", `${n("Renamed")} is back.`);
   });
 });

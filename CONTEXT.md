@@ -55,7 +55,9 @@ _Avoid_: change, flip, event (when you mean this specific critical-List crossing
 **Last told**:
 What the user last heard from an alert, or already knew when Qanary first measured it (`Told` in
 `alerts.ts`). An alert is **owed** when a settled snapshot differs from it, so an outage that ends before
-its alert has no recovery alert. An alert whose switches are off still counts as told (ADR-0054).
+its alert has no recovery alert. An outage that "You're offline" covered, or that no channel could deliver,
+is kept as **not heard**: its recovery is still owed, and so is the outage once a channel works (ADR-0054).
+A change that only an edit of the List made is taken in without an alert.
 _Avoid_: baseline (that is the last settled snapshot), pending
 
 **Fully blocked**:
@@ -82,7 +84,8 @@ The notification + sound owed when the app is **Cut off** and the user was not t
 app-wide copy ("You're offline") rather than any List name. Gated by the same switches as the outage
 alert (`down_notify` / `down_sound`, the "Down or offline" row in Settings): it has no setting of its own.
 Outranks every other alert: when Cut off holds, naming individual Lists is redundant noise, so only this
-alert speaks (see Alert batch).
+alert speaks (see Alert batch). When it ends and nothing else in the batch speaks, one **Back online** alert
+goes out on the "Back up" switches and names the Lists that are still unreachable.
 _Avoid_: offline notification (bare), total-outage alert ("Total outage" is the *outage* alert's
 copy when no List has an `up` Endpoint, a different event)
 
@@ -93,7 +96,9 @@ then speaks once at the highest rank that is owed: **Cut-off alert > Blocked-lis
 (ADR-0027). A rank that loses is still owed, because the user was not told, so an outage that outlives the
 Cut off is announced once Cut off clears. A rank the user has muted cannot outrank anything: it falls
 through to the next audible one. A later round may still escalate (an outage, then Cut off, alerts twice:
-the second is new information). When nothing is owed any more, the batch is dropped.
+the second is new information). When nothing is owed any more, the batch is dropped. An outage message says
+that another List still works only when a check after the outage proves it. The batch waits for that check,
+at most 12 s, then speaks without the sentence.
 _Avoid_: alert window, debounce, throttle (those describe the timing mechanism, not the rule)
 
 **Blocked-list alert**:
@@ -105,14 +110,16 @@ never alert (ADR-0023).
 _Avoid_: blocked notification (bare), outage (reserve outage for the critical-List Transition)
 
 **Exit country alert**:
-An alert (`country_notify` default on, `country_sound` default off) owed when the WAN info's country is
-known and differs from the last known one: often a VPN that dropped. It is added to a banner that is
+An alert (`country_notify` default on, `country_sound` default off) owed when an IP provider reports another
+country than it did before, and not the one last told: often a VPN that dropped. A provider's first answer
+is taken in silently, because two providers can see two different exits. It is added to a banner that is
 already due, so an outage stays one notification.
 _Avoid_: IP change alert (a new IP in the same country says nothing), VPN alert
 
 **Back alert**:
 The one-shot "Tell me when it's back" the user sets on one failing Service. It speaks once when that
-Service is `up` or `reachable` again, ignores the recovery switches, and lives in memory only (ADR-0007).
+Service is `up` or `reachable` again, or, when it was wholly unreachable at that moment, as soon as one of
+its Endpoints works. Ignores the recovery switches, and lives in memory only (ADR-0007).
 _Avoid_: per-service alert (there is no standing one), recovery (reserve it for the critical-List
 Transition)
 

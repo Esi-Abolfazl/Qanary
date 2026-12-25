@@ -1,7 +1,7 @@
 // "Global is unreachable. Iran still works." One wording for the hero and the notifications, built
 // from list names only: users rename and add lists, so no rule here knows a particular one.
 
-import type { ListStatus } from "../types";
+import type { ListStatus, Snapshot } from "../types";
 import { isUnreachable } from "./status";
 
 /** A sentence whose user-given names stay marked, so each surface can isolate their direction:
@@ -19,24 +19,47 @@ export function joinNames(names: string[]): Text {
   return [a, ", ", b, ` and ${names.length - 2} more`];
 }
 
-/** " Iran still works." for the lists that do, with its leading space. Empty when none does. */
-export function stillWorks(lists: ListStatus[]): Text {
-  const working = lists.filter(
-    (l) => !l.all_down && l.services.some((s) => s.endpoints.some((e) => e.state === "up")),
-  );
-  if (working.length === 0) return [];
-  const partly = working.some(
-    (l) => l.services.filter((s) => !isUnreachable(s)).length * 2 < l.services.length,
-  );
-  const verb = working.length > 1 ? "work" : "works";
-  return [" ", ...joinNames(working.map((l) => l.name)), ` ${partly ? "partly" : "still"} ${verb}.`];
+const checkedAt = (lists: ListStatus[]): number[] =>
+  lists.flatMap((l) => l.services.flatMap((s) => s.endpoints.map((e) => e.checked_at ?? 0)));
+
+/**
+ * When the outage of `down` was seen, on the backend's clock (`checked_at`). An "up" from before that
+ * moment says nothing about now. After a round every reading is newer than what started the round, so
+ * all of them count.
+ */
+export const outageSeenAt = (down: ListStatus[], s: Snapshot, afterRound: boolean): number =>
+  afterRound ? Math.min(...checkedAt(s.lists)) : Math.max(...checkedAt(down));
+
+/** The list has an "up" host that was checked at or after `since`. */
+const worksSince = (l: ListStatus, since: number): boolean =>
+  !l.all_down &&
+  l.services.some((s) => s.endpoints.some((e) => e.state === "up" && (e.checked_at ?? 0) >= since));
+
+/** A list reads as working, but only from before the outage. */
+export const awaitsReading = (lists: ListStatus[], outageAt: number): boolean =>
+  lists.some((l) => worksSince(l, 0) && !worksSince(l, outageAt));
+
+/** " Iran still works. Global partly works." for the lists proven to work since `outageAt`, with its
+ *  leading space. Empty when there is none. */
+export function stillWorks(lists: ListStatus[], outageAt: number): Text {
+  const working = lists.filter((l) => worksSince(l, outageAt));
+  const partly = (l: ListStatus) =>
+    l.services.filter((s) => !isUnreachable(s)).length * 2 < l.services.length;
+  const sentence = (group: ListStatus[], how: string): Text =>
+    group.length === 0
+      ? []
+      : [" ", ...joinNames(group.map((l) => l.name)), ` ${how} ${group.length > 1 ? "work" : "works"}.`];
+  return [
+    ...sentence(working.filter((l) => !partly(l)), "still"),
+    ...sentence(working.filter(partly), "partly"),
+  ];
 }
 
 /** "Global and Work are unreachable. Iran still works." */
-export function unreachableText(names: string[], lists: ListStatus[]): Text {
+export function unreachableText(names: string[], lists: ListStatus[], outageAt: number): Text {
   return [
     ...joinNames(names),
     ` ${names.length > 1 ? "are" : "is"} unreachable.`,
-    ...stillWorks(lists),
+    ...stillWorks(lists, outageAt),
   ];
 }

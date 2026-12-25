@@ -10,6 +10,8 @@
 // to its callback id, so a test can push an event the way the backend would.
 import type { Config, EndpointStatus, FailReason, ListStatus, ServiceState, ServiceStatus, Snapshot } from "../types";
 
+// One moment for every host: an "up" older than an outage would not count as "still works".
+const CHECKED_AT = Date.now() - 20_000;
 const ep = (
   host: string,
   state: ServiceState,
@@ -23,7 +25,7 @@ const ep = (
   state,
   latency_ms,
   reason,
-  checked_at: Date.now() - 20_000,
+  checked_at: CHECKED_AT,
 });
 const svc = (label: string, endpoints: EndpointStatus[]): ServiceStatus => {
   const rank: ServiceState[] = ["down", "blocked", "checking", "up", "reachable"];
@@ -96,7 +98,7 @@ const CONFIG: Config = {
   noncritical_interval_secs: 60,
   timeout_ms: 5000,
   ip_providers: [],
-  down_notify: false,
+  down_notify: true, // off, the "Nothing will tell you" notice sits over every preview
   down_sound: false,
   up_notify: false,
   up_sound: false,
