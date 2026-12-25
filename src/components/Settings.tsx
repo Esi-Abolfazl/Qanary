@@ -563,8 +563,8 @@ export function Settings({
               />
             </div>
             <p className="settings-note" id={proxyNoteId}>
-              When a system proxy is on, HTTPS checks and your IP go through it. Other ports connect
-              directly.
+              When a system proxy is on, HTTPS checks and your IP go through it. Other ports and the
+              hosts your proxy settings leave out connect directly.
             </p>
             <div className="system-toggle-row">
               <label className="system-toggle-label" htmlFor="site-icons-toggle">

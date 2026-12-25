@@ -184,7 +184,7 @@ fn spawn_sc_watcher(tx: mpsc::Sender<()>) {
     };
 
     std::thread::spawn(move || {
-        // The safe callback signature provided by system-configuration 0.6:
+        // The safe callback signature provided by system-configuration:
         // `fn(store: SCDynamicStore, changed_keys: CFArray<CFString>, info: &mut T)`
         // Our T = mpsc::Sender<()>; no unsafe needed.
         fn on_network_change(
@@ -198,12 +198,16 @@ fn spawn_sc_watcher(tx: mpsc::Sender<()>) {
 
         // Build the store. The `callback_context` call owns `tx`; the crate boxes it and
         // passes a pointer to it on each callback invocation.
-        let store = SCDynamicStoreBuilder::new("qanary-netwatch")
+        let Some(store) = SCDynamicStoreBuilder::new("qanary-netwatch")
             .callback_context(SCDynamicStoreCallBackContext {
                 callout: on_network_change,
                 info: tx, // moved in; the crate boxes + frees it on drop
             })
-            .build();
+            .build()
+        else {
+            eprintln!("netwatch: couldn't open SCDynamicStore; exiting");
+            return; // if-watch backstop + interval timer remain
+        };
 
         // Exact keys (literal match):
         let keys: CFArray<CFString> = CFArray::from_CFTypes(&[
@@ -225,7 +229,10 @@ fn spawn_sc_watcher(tx: mpsc::Sender<()>) {
         }
 
         // Attach the store's notification source to this thread's run loop.
-        let source = store.create_run_loop_source();
+        let Some(source) = store.create_run_loop_source() else {
+            eprintln!("netwatch: SCDynamicStore gave no run loop source; exiting");
+            return; // if-watch backstop + interval timer remain
+        };
         let run_loop = CFRunLoop::get_current();
         // SAFETY: kCFRunLoopDefaultMode is a valid static CFStringRef guaranteed by the OS.
         run_loop.add_source(&source, unsafe { kCFRunLoopDefaultMode });

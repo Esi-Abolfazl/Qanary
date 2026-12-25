@@ -32,7 +32,7 @@ Seeded defaults: **Global** list is critical (red alarm), **Iran** list is non-c
 - Lists sit **side by side** when the window is wide enough.
 - **Mac shortcuts**: ⌘N new list, ⇧⌘O edit order, ⌘, Settings, ⌘R refresh.
 - Native **desktop notifications** on critical-list status transitions — fully down, recovery, fully blocked, and total loss of connectivity (with optional sound, at your chosen volume). One alert per check round, at the worst thing found.
-- **Launch at login** and **Hide the Dock icon** (macOS) for menu-bar-only operation — both in **Settings**.
+- **Launch at login** and **Hide Dock icon** (macOS) for menu-bar-only operation — both in **Settings**.
 - **Dark / light theme** following the system, with a manual override in **Settings**.
 
 ## Lists
@@ -43,12 +43,14 @@ To edit a list: tap `⋯` next to the list name → **Edit**.
 
 ## Notifications
 
-Qanary sends a native desktop notification when a **critical** list changes state — fully down (`up → down`) and again on recovery (`down → up`). Each can carry a sound. Only critical lists notify, so mark a list **Critical** to start receiving them. Toggle notifications and sound in **Settings**.
+Qanary sends a native desktop notification when a **critical** list changes state — fully down (`up → down`) and again on recovery (`down → up`). Each can carry a sound. These alerts watch only critical lists, so mark a list **Critical** to start receiving them. The **Down or offline** and **Back up** rows in **Settings** turn each notification and sound on or off.
 
-Two more alerts share those toggles:
+There are more alerts:
 
-- **Blocked** — a critical list whose every endpoint turns blocked, TCP-only endpoints aside (TCP connects, HTTPS fails: the interception fingerprint) gets a dedicated "Blocked" alert instead of the generic outage one. Own toggles, defaulting on.
-- **You're offline** — when nothing at all is reachable, you get one app-wide offline alert. Uses the outage toggles; it has no setting of its own.
+- **Blocked** — a critical list whose every endpoint turns blocked, TCP-only endpoints aside (TCP connects, HTTPS fails: the interception fingerprint) gets a dedicated "Blocked" alert instead of the generic outage one. It has its own **Blocked** row in **Settings**, on by default.
+- **You're offline** — when nothing at all is reachable, you get one app-wide offline alert. It uses the **Down or offline** row.
+- **Exit country changed**: your public IP moved to another country, for example when a VPN drops. It can be up to 5 minutes late. It has its own row in **Settings**: notification on, sound off by default.
+- **Tell me when it's back**: turn it on in the `⋯` menu of a service that is down, in any list. You get one notification when it answers again.
 
 **One alert per check round.** Each service probes on its own schedule, so a single round's changes land a few seconds apart. Qanary waits for the round to go quiet (a little longer than the probe timeout, at most 12s) and then speaks **once**, at the worst thing it found: offline outranks blocked, which outranks a plain outage. Losing your connection therefore gives one "You're offline" alert, not one per list. A list still down when you come back online is announced at that point rather than being dropped, under its current name — unless you deleted it or made it non-critical in the meantime — and a later round reaching a worse state alerts again. After your Mac wakes from sleep, Qanary gives the network up to 20s to come back before deciding anything changed, then reports the difference once.
 
@@ -58,7 +60,7 @@ Two more alerts share those toggles:
 
 Add services from the modal. Each non-blank line is one service. Editing a service shows its label and endpoints as two separate fields.
 
-- **Custom ports** — `host:port` to probe a specific port instead of 443. Example: `api.example.com:8080`. On a port other than 443, a service that accepts the TCP connection but does not answer HTTPS shows as **TCP only**, not Blocked. So a mail or SSH server reads as reachable.
+- **Custom ports** — `host:port` to probe a specific port instead of 443. Example: `api.example.com:8080`. On a port other than 443, a service that accepts the TCP connection but does not answer HTTPS shows as **TCP only**, not Blocked. So a mail or SSH server reads as reachable. A wildcard such as `*.example.com` is checked by TCP connection only, so it shows as **TCP only** too.
 - **Multi-endpoint** — comma-separate hosts on one line. Example: `Mail: smtp.example.com:465, imap.example.com:993`. The row rolls up reachable / blocked / down; expand to see each endpoint and latency.
 - **Bulk input** — paste many lines at once. One service per line.
 - **Label** — prefix with `Label:` to name it (`Search: google.com`). Without a label, the first host becomes the name.
@@ -78,17 +80,17 @@ Every outside party sees your IP address, like any server you connect to. It als
 | The sites you monitor | A connection from your IP and an HTTPS request with a generic User-Agent. |
 | IP providers (ifconfig.me, api.ipify.org, ip.shecan.ir and ipify.ir by default; editable in **Settings**) | A request for your public IP address. |
 | [ipwho.is](https://ipwho.is) | Your public IP address, to find its country. |
-| Google favicons (`google.com` and `gstatic.com`) | The hostname of each service, to fetch its icon. You can turn this off in **Settings**. Where Google is filtered, rows show no icon. |
+| Google favicons (`google.com` and `gstatic.com`) | The hostname of each service, to fetch its icon. You can turn this off with **Load site icons from Google** in **Settings**. Where Google is filtered, rows show no icon. |
 | GitHub | A request for the latest version, and the download of an update. |
 
-**System proxy (macOS).** If a system proxy is on, Qanary uses it for HTTPS checks on port 443 and for the IP lookup. A service that does not answer through the proxy shows as down, not blocked. Other ports and wildcards still connect directly. PAC files are not supported. You can turn this off in **Settings**.
+**System proxy (macOS).** If a system proxy is on, Qanary uses it for HTTPS checks on port 443 and for the IP lookup. A service that does not answer through the proxy shows as down, not blocked. Other ports and wildcards connect directly. So does a host that your proxy settings leave out ("Bypass proxy settings for these Hosts & Domains" and "Exclude simple hostnames"). The IP lookup does not read those exceptions. PAC files are not supported. You can turn this off with **Use the system proxy** in **Settings**.
 
 **Certificates.** Checks trust the built-in root certificates and those in the macOS keychain. So a network that inspects TLS with a certificate you installed does not read as offline.
 
 ## Stack
 
 - **Tauri v2** (Rust backend) + **React + Vite + TypeScript** frontend.
-- Probe = TCP connect + HTTPS HEAD → classify Up / Blocked / Down.
+- Probe = TCP connect + HTTPS HEAD → classify Up / TCP only / Blocked / Down.
 - Config stored at:
   - **macOS:** `~/Library/Application Support/com.qanary.app/config.json`
   - **Linux:** `~/.config/com.qanary.app/config.json`

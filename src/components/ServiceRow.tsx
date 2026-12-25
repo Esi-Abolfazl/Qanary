@@ -22,8 +22,8 @@ export type RowInfo = {
   onToggleArmed: (serviceId: string) => void;
 };
 
-/** Trailing note for an endpoint: latency when Up, "TCP only" for a wildcard's
- *  TLS-skipped Reachable, otherwise nothing. */
+/** Trailing note for an endpoint: latency when Up, "TCP only" when Reachable (a wildcard,
+ *  or a port other than 443 that doesn't answer HTTPS), otherwise nothing. */
 function endpointNote(ep: EndpointStatus | undefined): string {
   if (!ep) return "";
   if (ep.state === "reachable") return "TCP only";
@@ -154,8 +154,8 @@ export function ServiceRow({
     }
   }
 
-  // Latency for a confirmed Up; for a wildcard's TCP-only Reachable, a note instead
-  // (no HTTPS leg ran, so there's no full-path latency to show).
+  // Latency for a confirmed Up; for a TCP-only Reachable, a note instead (no HTTPS answer, so
+  // there's no full-path latency to show).
   const singleLatency = !multiEndpoint ? endpointNote(primaryEndpoint) : "";
   // A closed group shows how fast its hosts are on average ("~45 ms"); open, each host shows its own.
   const groupSpeed = multiEndpoint && !expanded ? averageLatency(status.endpoints) : null;

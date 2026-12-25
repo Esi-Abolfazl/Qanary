@@ -23,7 +23,8 @@ updater bundles with `.sig` files, and a `latest.json` manifest at a stable URL.
 For in-app updates, use `tauri-plugin-updater` polling `releases/latest/download/latest.json`.
 The app checks silently on startup and shows a banner if an update is available; a manual
 "Check for updates" button is always present. The user confirms before install; the app then
-calls `tauri-plugin-process` to relaunch after installation.
+calls `tauri-plugin-process` to relaunch after installation. *Amended 2026-12-25:* the app's own
+`restart_app` command relaunches it now, and the plugin is removed.
 
 *Amended 2026-10-19:* with **Install updates automatically** on (Settings › System, default on,
 `auto_update`), a background check that finds a release downloads it and calls `install()`
