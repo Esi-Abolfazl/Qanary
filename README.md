@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/qanary-wordmark.svg" alt="Qanary" height="96" />
+  <img src="docs/images/qanary-wordmark.svg" alt="Qanary" height="96" />
 </div>
 
 ---
@@ -7,8 +7,8 @@
 > Miners once carried a [canary down the shaft](https://en.wikipedia.org/wiki/Sentinel_species) — the little bird keeled over from toxic gas long before the crew felt a thing, buying them the minutes that mattered. **Qanary** is that bird for your network: it chirps the moment something you rely on stops answering, so you know before it bites.
 
 <p align="center">
-  <img src="public/qanary-screenshot-dark.jpg" alt="Qanary dark theme" width="380" />
-  <img src="public/qanary-screenshot-light.jpg" alt="Qanary light theme" width="380" />
+  <img src="docs/images/qanary-screenshot-dark.jpg" alt="Qanary dark theme" width="380" />
+  <img src="docs/images/qanary-screenshot-light.jpg" alt="Qanary light theme" width="380" />
 </p>
 
 Desktop connectivity monitor. Traffic-light status for whether your machine can reach a list of services — useful on restricted or censored networks where some services are blocked and others aren't.
@@ -58,7 +58,7 @@ Two more alerts share those toggles:
 
 Add services from the modal. Each non-blank line is one service. Editing a service shows its label and endpoints as two separate fields.
 
-- **Custom ports** — `host:port` to probe a specific port instead of 443. Example: `api.example.com:8080`.
+- **Custom ports** — `host:port` to probe a specific port instead of 443. Example: `api.example.com:8080`. On a port other than 443, a service that accepts the TCP connection but does not answer HTTPS shows as **TCP only**, not Blocked. So a mail or SSH server reads as reachable.
 - **Multi-endpoint** — comma-separate hosts on one line. Example: `Mail: smtp.example.com:465, imap.example.com:993`. The row rolls up reachable / blocked / down; expand to see each endpoint and latency.
 - **Bulk input** — paste many lines at once. One service per line.
 - **Label** — prefix with `Label:` to name it (`Search: google.com`). Without a label, the first host becomes the name.
@@ -69,7 +69,21 @@ A host Qanary can't read (a stray colon, an IPv6 address, port 0) is reported by
 
 **Probe timeout** — `timeout_ms` (default 3s) bounds the TCP connect only; the HTTPS check has its own fixed 5s limit.
 
-**Favicons** — service icons are loaded from Google's favicon service (`google.com/s2/favicons`) by hostname. That request tells Google which hosts you monitor, and it fails wherever Google is filtered (the row just shows no icon).
+## Who Qanary contacts
+
+Every outside party sees your IP address, like any server you connect to. It also receives this:
+
+| Party | What it receives |
+| ----- | ---------------- |
+| The sites you monitor | A connection from your IP and an HTTPS request with a generic User-Agent. |
+| IP providers (ifconfig.me, api.ipify.org, ip.shecan.ir and ipify.ir by default; editable in **Settings**) | A request for your public IP address. |
+| [ipwho.is](https://ipwho.is) | Your public IP address, to find its country. |
+| Google favicons (`google.com` and `gstatic.com`) | The hostname of each service, to fetch its icon. You can turn this off in **Settings**. Where Google is filtered, rows show no icon. |
+| GitHub | A request for the latest version, and the download of an update. |
+
+**System proxy (macOS).** If a system proxy is on, Qanary uses it for HTTPS checks on port 443 and for the IP lookup. A service that does not answer through the proxy shows as down, not blocked. Other ports and wildcards still connect directly. PAC files are not supported. You can turn this off in **Settings**.
+
+**Certificates.** Checks trust the built-in root certificates and those in the macOS keychain. So a network that inspects TLS with a certificate you installed does not read as offline.
 
 ## Stack
 
@@ -99,11 +113,15 @@ Requires Node, Rust (rustup), and Xcode CLT on mac.
 
 Prebuilt apps are on the [Releases page](https://github.com/Esi-Abolfazl/Qanary/releases).
 
-> **First launch (macOS):** Gatekeeper may block the app. Either right-click → Open, or run:
+**macOS requirement:** macOS 12 or later with Safari 17.5 or later. On macOS 12 and 13, install the latest Safari update.
+
+> **First launch (macOS):** the app is not signed with an Apple certificate, so Gatekeeper may block it. Run:
 >
 > ```bash
 > xattr -cr /Applications/Qanary.app
 > ```
+>
+> Or try to open the app once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 
 ## In-app updates
 
