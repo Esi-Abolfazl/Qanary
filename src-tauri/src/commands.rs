@@ -740,7 +740,9 @@ pub fn set_list_collapsed(
 #[tauri::command]
 pub fn export_config(state: State<AppState>, path: String) -> Result<(), String> {
     let cfg = state.config.lock().unwrap().clone();
-    crate::store::save(std::path::Path::new(&path), &cfg).map_err(|e| format!("Export failed: {e}"))
+    crate::store::save(std::path::Path::new(&path), &cfg).map_err(|e| {
+        format!("Couldn't export the config. Choose another folder and try again. ({e})")
+    })
 }
 
 /// Load a config from a user-picked file path, migrate it if needed, and replace the live config.
@@ -749,21 +751,22 @@ pub fn export_config(state: State<AppState>, path: String) -> Result<(), String>
 /// files that fail `store::validate`. Nothing live changes unless the whole import succeeds.
 #[tauri::command]
 pub fn import_config(app: AppHandle, path: String) -> Result<Config, String> {
-    let json = std::fs::read_to_string(&path).map_err(|e| format!("Cannot read file: {e}"))?;
-    let mut imported: Config =
-        serde_json::from_str(&json).map_err(|e| format!("Invalid config file: {e}"))?;
+    let json =
+        std::fs::read_to_string(&path).map_err(|e| format!("Couldn't read the file. ({e})"))?;
+    let mut imported: Config = serde_json::from_str(&json)
+        .map_err(|e| format!("This isn't a Qanary config file, or it's damaged. ({e})"))?;
 
     if imported.schema_version > crate::models::CURRENT_SCHEMA {
-        return Err(format!(
-            "This config was made by a newer version of Qanary (schema {}). Please update the app first.",
-            imported.schema_version
-        ));
+        return Err(
+            "This config was made by a newer version of Qanary. Update Qanary, then import it again."
+                .to_string(),
+        );
     }
 
     crate::store::migrate(&mut imported);
     crate::store::normalize_alerts(&mut imported);
     crate::store::repair_legacy_hosts(&mut imported); // exports from before 0.6.5
-    crate::store::validate(&imported).map_err(|e| format!("Invalid config file: {e}"))?;
+    crate::store::validate(&imported).map_err(|e| format!("This config can't be used. {e}"))?;
 
     let cfg = mutate(&app, |cfg| {
         // This copy's own record, not the backup's: an older one would show old notes as new.

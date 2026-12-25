@@ -566,36 +566,26 @@ mod tests {
         validate(&Config::default()).unwrap();
     }
 
+    /// The host examples, shared with the window's copy of the rule (`parseHost.test.ts`).
+    fn host_examples(kind: &str) -> Vec<String> {
+        let json = include_str!("../../src/utils/hosts.json");
+        let all: serde_json::Value = serde_json::from_str(json).unwrap();
+        serde_json::from_value(all[kind].clone()).unwrap()
+    }
+
     #[test]
     fn validate_endpoint_accepts_hosts_ips_and_wildcards() {
-        for host in [
-            "google.com",
-            "1.1.1.1",
-            "*.api5.cursor.sh",
-            "localhost",
-            "my_host.lan",
-        ] {
-            validate_endpoint(host, 443).unwrap_or_else(|e| panic!("{host}: {e}"));
+        for host in host_examples("valid") {
+            validate_endpoint(&host, 443).unwrap_or_else(|e| panic!("{host}: {e}"));
         }
     }
 
     #[test]
     fn validate_endpoint_rejects_non_hosts() {
         // "google.com: google.com" is what the A01 edit bug stored.
-        for host in [
-            "",
-            "google.com: google.com",
-            "x.com/status",
-            "https://x.com",
-            "x.com:443",
-            "[::1]",
-            "::1",
-            "a..b",
-            "*.",
-            "a b",
-        ] {
+        for host in host_examples("invalid") {
             assert!(
-                validate_endpoint(host, 443).is_err(),
+                validate_endpoint(&host, 443).is_err(),
                 "{host:?} should be rejected"
             );
         }

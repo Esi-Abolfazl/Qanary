@@ -370,6 +370,10 @@ pub enum ServiceState {
 }
 
 impl ServiceState {
+    pub fn is_failing(self) -> bool {
+        matches!(self, ServiceState::Blocked | ServiceState::Down)
+    }
+
     /// Display priority for worst-wins rollup: higher = shown.
     /// down(4) > blocked(3) > checking(2) > up(1) > reachable(0)
     /// Failures and Checking dominate as usual. Among settled non-failures, `up` beats
@@ -531,6 +535,12 @@ pub struct ServiceStatus {
 }
 
 impl ServiceStatus {
+    /// Every host fails: the service is not reachable. The window's `isUnreachable`
+    /// (`src/utils/status.ts`); a TCP-only host counts as reachable here, unlike in `disconnected`.
+    pub fn is_unreachable(&self) -> bool {
+        !self.endpoints.is_empty() && self.endpoints.iter().all(|e| e.state.is_failing())
+    }
+
     /// True when the service's endpoints are `disconnected`.
     #[cfg(test)]
     pub fn fully_failing(&self) -> bool {

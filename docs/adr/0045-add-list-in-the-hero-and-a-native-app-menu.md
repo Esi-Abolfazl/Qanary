@@ -1,6 +1,6 @@
 # 0045. Add list moves beside the gear; a native app menu carries the list and settings actions
 
-- **Status:** accepted (amends ADR-0037: the Add list / Edit order bar under the lists is gone); the hero part amended by ADR-0047
+- **Status:** accepted (amends ADR-0037: the Add list / Edit order bar under the lists is gone); the hero part amended by ADR-0047; amended 2026-12-25 (menu wording, Recent Changes)
 - **Date:** 2026-10-03
 - **Deciders:** Esi-Abolfazl
 
@@ -26,6 +26,8 @@ already has it.
 - A menu click shows and focuses the window, then emits `menu-action` (`"settings"`, `"add-list"`
   or `"edit-order"`). The frontend opens the matching screen (`onMenuAction` in `api.ts`). The
   backend owns no UI here.
+- *Amended 2026-12-25:* the items use the Mac's title case and name the same things as the window: **Add List…**,
+  **Edit Order**, **Refresh Now**. View › **Recent Changes** opens the history (`"history"`, no shortcut).
 - A menu action is ignored while a dialog is open. Replacing that dialog would drop its unsaved
   edits.
 
@@ -48,7 +50,7 @@ already has it.
 ## **Negative / accepted trade-offs:**
 
 - With **Hide Dock icon** on (Accessory mode), macOS shows no app menu, so the shortcuts are gone.
-  The hero buttons still work.
+  The hero buttons still work, and the tray menu has Settings… and Refresh Now (ADR-0035).
 - The status hero now holds two buttons instead of one.
 - The macOS menu is built off Tauri's default layout: the app menu first, About then a separator,
   and a "File" submenu. A Tauri change to that layout would drop the new items without an error.

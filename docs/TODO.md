@@ -72,7 +72,7 @@
 
 ### Optional features
 - [ ] Status widget (macOS first, then Windows/Linux)
-- [ ] Windows/Linux: keyboard shortcuts for New list / Edit order / Settings / Refresh without a menu bar (the app menu is macOS-only, ADR-0045), and platform shortcut text in the ☰ drawer's tips (ADR-0047)
+- [ ] Windows/Linux: keyboard shortcuts for Add list / Edit order / Settings / Refresh without a menu bar (the app menu is macOS-only, ADR-0045), and platform shortcut text in the ☰ drawer's tips (ADR-0047)
 
 ## Known limitations
 

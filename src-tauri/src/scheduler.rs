@@ -882,6 +882,7 @@ pub fn spawn_wan_task(app: &AppHandle) {
                     let _ = app.emit(EVENT_STATUS, &*snap);
                 }
             }
+            crate::tray::refresh_menu(&app); // it shows the IP
 
             // Refresh on schedule; retry sooner after a failed fetch; wake on a "probe now" signal
             // or `wan_now`.

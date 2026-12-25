@@ -28,6 +28,8 @@ use tauri::{Emitter, Manager};
 
 /// Event name the frontend subscribes to for live snapshot pushes.
 pub const EVENT_STATUS: &str = "status-update";
+/// A click in the app menu or the tray menu that the frontend answers (`onMenuAction`).
+pub const EVENT_MENU: &str = "menu-action";
 
 /// Event name for a per-Service Status delta (one Service's status + its List's recomputed
 /// `all_down` + the new overall Severity). The frontend merges it into its local snapshot.
@@ -171,8 +173,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app_menu::build(app.handle())?;
 
-            // Paint a checking snapshot (so the UI shows lists on first paint instead of the
-            // "Starting first probe…" placeholder) and spawn one Service probe task per enabled
+            // Paint a checking snapshot (so the UI shows lists on first paint instead of
+            // its loading placeholder) and spawn one Service probe task per enabled
             // Service — `respawn_tasks` does both, in the order that makes stale results impossible.
             scheduler::respawn_tasks(app.handle());
             scheduler::spawn_wan_task(app.handle());

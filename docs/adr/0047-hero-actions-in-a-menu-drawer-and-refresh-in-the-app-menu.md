@@ -1,6 +1,6 @@
 # 0047. Hero actions fold into a ☰ drawer; Refresh joins the app menu
 
-- **Status:** accepted (amends ADR-0045: the hero's + and gear give way to one ☰); amended 2026-12-25 (Recent changes)
+- **Status:** accepted (amends ADR-0045: the hero's + and gear give way to one ☰); amended 2026-12-25 (Recent changes, drawer motion)
 - **Date:** 2026-10-03
 - **Deciders:** Esi-Abolfazl
 
@@ -28,11 +28,14 @@ hover. They also wanted the orb's refresh reachable by a keyboard shortcut, like
     accessibility tree.
   - *Amended 2026-12-25:* a fourth action, Recent changes (ADR-0055), is the furthest from the ☰. It has no
     shortcut.
+  - *Amended 2026-12-25:* the motion is CSS transitions with `@starting-style`, not keyframes, so a drawer that
+    is reversed halfway turns round from where it is instead of jumping to full width. It has no overshoot, and
+    it is open in 0.29 s (`DRAWER_MS`), not 0.48 s.
 - **Edit order is back in the hero.** It is disabled with no lists and shows pressed while
   ordering. A second click, or a second ⇧⌘O, ends ordering: the drawer and the native menu share
   one toggle (`toggleEditOrder` in `App.tsx`), gated by `canEditOrder`.
-- **View › Refresh now ⌘R** in the macOS app menu (`app_menu.rs`). The backend runs it directly,
-  like the tray's Refresh now. The orb's title names the shortcut.
+- **View › Refresh Now ⌘R** in the macOS app menu (`app_menu.rs`). The backend runs it directly,
+  like the tray's Refresh Now. The orb's title names the shortcut.
 - **One refresh path.** The tray, the network watcher and the menu all call
   `commands::refresh_now`, instead of three copies of its two steps.
 

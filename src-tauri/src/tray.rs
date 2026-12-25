@@ -4,7 +4,8 @@
 //!   - Icon colour and shape reflect `Severity` (green / amber / red), drawn as rings or a
 //!     heartbeat (`StatusIcon`), bare or cut out of a filled plate.
 //!   - Left-click → show the main window in front; it never hides it.
-//!   - Right-click → the menu: the lists · Show / Hide · Refresh now · Quit.
+//!   - Right-click → the menu: status, lists and IP (`tray_menu.rs`) · Open Qanary · Refresh Now ·
+//!     Settings… · Quit Qanary.
 //!
 //! Icon pixels are generated at runtime — no binary asset files.
 //!
@@ -12,7 +13,7 @@
 //! so the tray handle exists when `update_icon` is first invoked.
 
 use crate::models::{Severity, StatusIcon};
-use crate::tray_menu::{list_lines, Dot, ListLine};
+use crate::tray_menu::{menu_text, Dot, MenuText};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -20,7 +21,7 @@ use tauri::{
     image::Image,
     menu::{IconMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager,
+    AppHandle, Emitter, Manager,
 };
 
 /// Generation counter for the breathing animation. `breathe` claims the next
@@ -77,10 +78,17 @@ fn style_id(style: TrayStyle) -> u8 {
     ALL_STYLES.iter().position(|s| *s == style).unwrap_or(0) as u8
 }
 
-/// The list rows the menu shows (or is about to show), so an unchanged menu is not rebuilt (replacing
-/// a menu that is open closes it). Only ever held briefly: never across a call that waits on the
-/// main thread.
-static MENU_LINES: Mutex<Vec<ListLine>> = Mutex::new(Vec::new());
+/// The menu's changing items, to update them in place. Only the main thread locks it.
+static MENU_ITEMS: Mutex<Option<LiveItems>> = Mutex::new(None);
+
+struct LiveItems {
+    /// What the items say now, so an unchanged menu is left alone.
+    text: MenuText,
+    status: MenuItem<tauri::Wry>,
+    /// (list id, its row)
+    lists: Vec<(String, IconMenuItem<tauri::Wry>)>,
+    ip: MenuItem<tauri::Wry>,
+}
 
 fn current_style() -> TrayStyle {
     ALL_STYLES
@@ -90,7 +98,10 @@ fn current_style() -> TrayStyle {
 }
 
 /// Context-menu item identifiers.
-const ID_SHOW_HIDE: &str = "show_hide";
+const ID_STATUS: &str = "status";
+const ID_IP: &str = "ip";
+const ID_OPEN: &str = "open";
+const ID_SETTINGS: &str = "settings";
 const ID_REFRESH: &str = "refresh_now";
 const ID_QUIT: &str = "quit";
 /// A list's row; the list id follows the prefix. Clicking it shows the main window.
@@ -786,78 +797,95 @@ fn dot_icon(dot: Dot) -> Image<'static> {
     )
 }
 
-/// The tray menu: one row per list (a coloured dot and "name · 3/5"), then the fixed actions.
-fn build_menu(app: &AppHandle, lines: &[ListLine]) -> tauri::Result<Menu<tauri::Wry>> {
+/// The tray menu: what `text` says (nothing before the first snapshot), then the fixed actions.
+/// The status and IP rows stay enabled, because macOS dims a disabled row.
+fn build_menu(
+    app: &AppHandle,
+    text: Option<&MenuText>,
+) -> tauri::Result<(Menu<tauri::Wry>, Option<LiveItems>)> {
+    // Only a Mac runs a tray menu's shortcuts.
+    let item = |id: &str, label: &str, keys: Option<&str>| {
+        let keys = keys.filter(|_| cfg!(target_os = "macos"));
+        MenuItem::with_id(app, id, label, true, keys)
+    };
     let menu = Menu::new(app)?;
-    for line in lines {
-        menu.append(&IconMenuItem::with_id(
-            app,
-            format!("{ID_LIST_PREFIX}{}", line.id),
-            &line.label,
-            true,
-            Some(dot_icon(line.dot)),
-            None::<&str>,
-        )?)?;
-    }
-    if !lines.is_empty() {
+    let mut live = None;
+    if let Some(text) = text {
+        let status = item(ID_STATUS, text.status, None)?;
+        menu.append(&status)?;
+        let mut lists = Vec::new();
+        for line in &text.lists {
+            let row = IconMenuItem::with_id(
+                app,
+                format!("{ID_LIST_PREFIX}{}", line.id),
+                &line.label,
+                true,
+                Some(dot_icon(line.dot)),
+                None::<&str>,
+            )?;
+            menu.append(&row)?;
+            lists.push((line.id.clone(), row));
+        }
+        let ip = item(ID_IP, &text.ip, None)?;
+        menu.append(&ip)?;
         menu.append(&PredefinedMenuItem::separator(app)?)?;
+        live = Some(LiveItems {
+            text: text.clone(),
+            status,
+            lists,
+            ip,
+        });
     }
-    menu.append(&MenuItem::with_id(
-        app,
-        ID_SHOW_HIDE,
-        "Show / Hide",
-        true,
-        None::<&str>,
-    )?)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        ID_REFRESH,
-        "Refresh now",
-        true,
-        None::<&str>,
-    )?)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        ID_QUIT,
-        "Quit",
-        true,
-        None::<&str>,
-    )?)?;
-    Ok(menu)
+    menu.append(&item(ID_OPEN, "Open Qanary", None)?)?;
+    menu.append(&item(ID_REFRESH, "Refresh Now", Some("CmdOrCtrl+R"))?)?;
+    menu.append(&item(ID_SETTINGS, "Settings…", Some("CmdOrCtrl+,"))?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&item(ID_QUIT, "Quit Qanary", Some("CmdOrCtrl+Q"))?)?;
+    Ok((menu, live))
 }
 
-/// Rebuild the menu from the live snapshot — but only if what it shows changed. Call it after
-/// anything that changes a list's count, status, name or position; calling it too often is cheap.
-/// Must be called with the snapshot lock *released* (it takes it).
+/// Bring the menu in line with the live snapshot, if what it says changed. Call it after anything
+/// that changes a list's count, status, name or position, or the WAN IP; calling it too often is
+/// cheap. Must be called with the snapshot lock *released* (it takes it).
 pub fn refresh_menu(app: &AppHandle) {
-    let lines = {
-        let state = app.state::<crate::state::AppState>();
-        let guard = state.snapshot.lock().unwrap();
-        match guard.as_ref() {
-            Some(snap) => list_lines(&snap.lists, snap.cut_off),
-            None => return, // nothing probed or painted yet: keep the menu as built
-        }
-    };
-    // Not built yet (the tray exists before the first snapshot, but be safe): nothing to update.
-    if app.tray_by_id("main").is_none() {
-        return;
-    }
-    {
-        let mut shown = MENU_LINES.lock().unwrap();
-        if *shown == lines {
-            return;
-        }
-        *shown = lines.clone();
-    } // The lock is released *before* touching the menu — see below.
-
-    // Building a menu and setting it each hop to the main thread and WAIT for it. Doing that from a
-    // worker while holding MENU_LINES would deadlock the moment the main thread (a sync command, a
-    // menu click) wants the same lock. So the work is handed to the main thread without waiting;
-    // the queue is first-in-first-out, so the last change wins.
+    // The snapshot is read on the main thread at the moment the menu changes, so whichever call
+    // runs last shows the latest one. Handed over without waiting: a worker must never wait for
+    // the main thread here.
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if let (Some(tray), Ok(menu)) = (handle.tray_by_id("main"), build_menu(&handle, &lines)) {
-            let _ = tray.set_menu(Some(menu));
+        let mut items = MENU_ITEMS.lock().unwrap();
+        let text = {
+            let state = handle.state::<crate::state::AppState>();
+            let guard = state.snapshot.lock().unwrap();
+            let Some(snap) = guard.as_ref() else {
+                return; // nothing probed or painted yet: keep the menu as built
+            };
+            menu_text(snap, items.as_ref().map(|live| &live.text))
+        };
+        // Same lists in the same order: change the items in place, which an open menu can show.
+        // A replaced menu only shows the next time it is opened.
+        if let Some(live) = items.as_mut() {
+            if live.text == text {
+                return;
+            }
+            let ids = live.lists.iter().map(|(id, _)| id);
+            if ids.eq(text.lists.iter().map(|l| &l.id)) {
+                let _ = live.status.set_text(text.status);
+                for ((_, row), line) in live.lists.iter().zip(&text.lists) {
+                    let _ = row.set_text(&line.label);
+                    let _ = row.set_icon(Some(dot_icon(line.dot)));
+                }
+                let _ = live.ip.set_text(&text.ip);
+                live.text = text;
+                return;
+            }
+        }
+        if let (Some(tray), Ok((menu, live))) =
+            (handle.tray_by_id("main"), build_menu(&handle, Some(&text)))
+        {
+            if tray.set_menu(Some(menu)).is_ok() {
+                *items = live;
+            }
         }
     });
 }
@@ -871,24 +899,12 @@ pub fn show_window(app: &AppHandle) {
     }
 }
 
-/// Toggle the main window: hide if visible, show + focus if hidden.
-fn toggle_window(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        if win.is_visible().unwrap_or(false) {
-            let _ = win.hide();
-        } else {
-            show_window(app);
-        }
-    }
-}
-
 /// Build and register the tray icon and its context menu.
 ///
 /// Must be called once inside `setup()`, before the first `emit_checking`.
 pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    // Starts with just the fixed actions; the list rows arrive with the first snapshot
-    // (`refresh_menu`).
-    let menu = build_menu(app, &[])?;
+    // Starts with just the fixed actions; the rest arrives with the first snapshot (`refresh_menu`).
+    let (menu, _) = build_menu(app, None)?;
 
     TrayIconBuilder::with_id("main")
         .icon(settled_icon(Severity::Green, false, current_style()))
@@ -899,8 +915,12 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         // macOS shows the menu on left-click by default; we want click = show the window.
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            ID_SHOW_HIDE => toggle_window(app),
+            ID_OPEN | ID_STATUS | ID_IP => show_window(app),
             ID_REFRESH => crate::commands::refresh_now(app.clone()),
+            ID_SETTINGS => {
+                show_window(app);
+                let _ = app.emit(crate::EVENT_MENU, "settings");
+            }
             ID_QUIT => app.exit(0),
             // A list row: bring the app up so the list can be looked at.
             id if id.starts_with(ID_LIST_PREFIX) => show_window(app),

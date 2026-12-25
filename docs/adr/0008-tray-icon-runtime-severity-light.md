@@ -1,6 +1,6 @@
 # 0008. Tray icon as a runtime-rendered Severity light, detection still frontend-side
 
-- **Status:** accepted; amended 2026-12-25 (left click)
+- **Status:** accepted; amended 2026-12-25 (left click, menu)
 - **Date:** 2026-06-22
 - **Deciders:** Esi-Abolfazl
 
@@ -42,7 +42,8 @@ the window. Closing the window hides it to the tray rather than quitting; the pr
 loop continues running in the background.
 
 *Amended 2026-12-25:* a left click always opens the window and brings it to the front. It never hides it
-(`show_window` in `tray.rs`). A right click opens the menu, where Show / Hide still toggles.
+(`show_window` in `tray.rs`). A right click opens the menu
+(ADR-0035). Its Show / Hide gave way to Open Qanary, which never hides the window either.
 
 Transition detection remains in the TypeScript frontend. The tray consumes only
 `snapshot.overall` (a `Severity` value), which is already available from the backend.

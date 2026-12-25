@@ -3,9 +3,10 @@
 //! Starts from Tauri's default menu, so Edit (copy/paste in inputs), Window and the rest keep
 //! working, and adds:
 //!   - Qanary › Settings…  ⌘,
-//!   - File › New list     ⌘N
-//!   - File › Edit order   ⇧⌘O
-//!   - View › Refresh now  ⌘R
+//!   - File › Add List…    ⌘N
+//!   - File › Edit Order   ⇧⌘O
+//!   - View › Refresh Now  ⌘R
+//!   - View › Recent Changes
 //!
 //! Refresh runs in the backend, like the tray's. The backend owns no UI for the others: a click
 //! shows the window and emits `menu-action` with the action name; the frontend opens the matching
@@ -14,19 +15,19 @@
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Emitter};
 
-/// Event the frontend listens to. Payload: one of the `ACTIONS` names.
-pub const EVENT_MENU: &str = "menu-action";
-
 /// (menu item id = action name sent to the frontend, label, shortcut). The ids are prefixed so
 /// they can never collide with the tray menu's.
 const SETTINGS: (&str, &str, &str) = ("app-settings", "Settings…", "CmdOrCtrl+,");
-const NEW_LIST: (&str, &str, &str) = ("app-add-list", "New list", "CmdOrCtrl+N");
-const EDIT_ORDER: (&str, &str, &str) = ("app-edit-order", "Edit order", "CmdOrCtrl+Shift+O");
-const REFRESH: (&str, &str, &str) = ("app-refresh", "Refresh now", "CmdOrCtrl+R");
+const NEW_LIST: (&str, &str, &str) = ("app-add-list", "Add List…", "CmdOrCtrl+N");
+const EDIT_ORDER: (&str, &str, &str) = ("app-edit-order", "Edit Order", "CmdOrCtrl+Shift+O");
+const REFRESH: (&str, &str, &str) = ("app-refresh", "Refresh Now", "CmdOrCtrl+R");
+
+/// No shortcut: ⌘Y, the browsers' key for history, is not worth reserving here.
+const HISTORY: (&str, &str) = ("app-history", "Recent Changes");
 
 /// The action name the frontend sees for a menu item id: the id without its `app-` prefix.
 fn action_of(id: &str) -> Option<&str> {
-    [SETTINGS.0, NEW_LIST.0, EDIT_ORDER.0]
+    [SETTINGS.0, NEW_LIST.0, EDIT_ORDER.0, HISTORY.0]
         .contains(&id)
         .then(|| &id["app-".len()..])
 }
@@ -56,7 +57,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .find(|s| s.text().is_ok_and(|t| t == "View"))
     {
         let sep = PredefinedMenuItem::separator(app)?;
-        view.insert_items(&[&item(REFRESH)?, &sep], 0)?;
+        let history = MenuItem::with_id(app, HISTORY.0, HISTORY.1, true, None::<&str>)?;
+        view.insert_items(&[&item(REFRESH)?, &history, &sep], 0)?;
     }
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| {
@@ -68,7 +70,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             return;
         };
         crate::tray::show_window(app);
-        let _ = app.emit(EVENT_MENU, action);
+        let _ = app.emit(crate::EVENT_MENU, action);
     });
     Ok(())
 }
@@ -82,6 +84,7 @@ mod tests {
         assert_eq!(action_of("app-settings"), Some("settings"));
         assert_eq!(action_of("app-add-list"), Some("add-list"));
         assert_eq!(action_of("app-edit-order"), Some("edit-order"));
+        assert_eq!(action_of("app-history"), Some("history"));
         // Tray menu ids and Tauri's predefined items are not ours.
         assert_eq!(action_of("quit"), None);
         assert_eq!(action_of("app-unknown"), None);
