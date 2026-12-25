@@ -23,7 +23,7 @@
   /* Heat axis up -> blocked -> down. `blocked` is amber-orange, NOT yellow,
    * so canary yellow is free for the brand. See ADR-0006. */
   --state-up: #2fd08a;
-  /* TCP-only reachable (wildcard zones): blue — distinct from the up→blocked→down
+  /* TCP-only reachable (wildcards, and ports other than 443 without HTTPS): blue — distinct from the up→blocked→down
    * heat axis, signalling "reachable but HTTPS not verified". */
   --state-reachable: #3b82f6;
   --state-blocked: #ff9a3d;

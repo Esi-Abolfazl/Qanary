@@ -53,9 +53,10 @@ pub async fn fetch_wan(client: &reqwest::Client, providers: &[String]) -> Option
 /// Keep the known country when a fresh lookup found the same IP but couldn't geolocate it.
 pub fn keep_country(fresh: WanInfo, prev: Option<&WanInfo>) -> WanInfo {
     match prev {
-        Some(p) if fresh.country_code.is_empty() && p.ip == fresh.ip => {
-            WanInfo { checked_at: fresh.checked_at, ..p.clone() }
-        }
+        Some(p) if fresh.country_code.is_empty() && p.ip == fresh.ip => WanInfo {
+            checked_at: fresh.checked_at,
+            ..p.clone()
+        },
         _ => fresh,
     }
 }
@@ -72,7 +73,15 @@ async fn resolve_ip(client: &reqwest::Client, providers: &[String]) -> Option<St
 }
 
 async fn try_provider(client: &reqwest::Client, url: &str) -> Option<String> {
-    let text = client.get(url).timeout(PROVIDER_TIMEOUT).send().await.ok()?.text().await.ok()?;
+    let text = client
+        .get(url)
+        .timeout(PROVIDER_TIMEOUT)
+        .send()
+        .await
+        .ok()?
+        .text()
+        .await
+        .ok()?;
     let trimmed = text.trim();
     // Validate: only accept if it parses as an IP address.
     trimmed.parse::<IpAddr>().ok()?;

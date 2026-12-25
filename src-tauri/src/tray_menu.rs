@@ -37,7 +37,11 @@ pub fn list_lines(lists: &[ListStatus], cut_off: bool) -> Vec<ListLine> {
         .map(|l| {
             let total = l.services.len();
             // "Up" is "not Down", as in the app's header count (a Blocked service still answers TCP).
-            let up = l.services.iter().filter(|s| s.state != ServiceState::Down).count();
+            let up = l
+                .services
+                .iter()
+                .filter(|s| s.state != ServiceState::Down)
+                .count();
             let status = if total == 0 {
                 "no services".to_string()
             } else if l.all_down {
@@ -45,18 +49,30 @@ pub fn list_lines(lists: &[ListStatus], cut_off: bool) -> Vec<ListLine> {
             } else {
                 format!("{up}/{total}")
             };
-            let name = if l.icon.is_empty() { l.name.clone() } else { format!("{} {}", l.icon, l.name) };
+            let name = if l.icon.is_empty() {
+                l.name.clone()
+            } else {
+                format!("{} {}", l.icon, l.name)
+            };
 
             let dot = if cut_off {
                 Dot::Offline
             } else if total > 0 && l.services.iter().all(|s| s.state == ServiceState::Checking) {
                 Dot::Checking
             } else if l.all_down {
-                if l.critical { Dot::Alarm } else { Dot::Warn }
+                if l.critical {
+                    Dot::Alarm
+                } else {
+                    Dot::Warn
+                }
             } else {
                 Dot::Ok
             };
-            ListLine { id: l.id.clone(), label: format!("{name} · {status}"), dot }
+            ListLine {
+                id: l.id.clone(),
+                label: format!("{name} · {status}"),
+                dot,
+            }
         })
         .collect()
 }
@@ -66,7 +82,13 @@ mod tests {
     use super::*;
     use crate::models::ServiceStatus;
 
-    fn list(id: &str, name: &str, icon: &str, critical: bool, states: &[ServiceState]) -> ListStatus {
+    fn list(
+        id: &str,
+        name: &str,
+        icon: &str,
+        critical: bool,
+        states: &[ServiceState],
+    ) -> ListStatus {
         let services: Vec<ServiceStatus> = states
             .iter()
             .enumerate()
@@ -78,7 +100,8 @@ mod tests {
             })
             .collect();
         // all_down is the backend's rollup; for these tests "every service is Down" is enough.
-        let all_down = !services.is_empty() && services.iter().all(|s| s.state == ServiceState::Down);
+        let all_down =
+            !services.is_empty() && services.iter().all(|s| s.state == ServiceState::Down);
         ListStatus {
             id: id.into(),
             name: name.into(),
@@ -94,7 +117,16 @@ mod tests {
 
     #[test]
     fn shows_the_up_count_like_the_app_header() {
-        let lines = list_lines(&[list("a", "Internet", "🌐", false, &[Up, Up, Down, Reachable, Blocked])], false);
+        let lines = list_lines(
+            &[list(
+                "a",
+                "Internet",
+                "🌐",
+                false,
+                &[Up, Up, Down, Reachable, Blocked],
+            )],
+            false,
+        );
         assert_eq!(lines.len(), 1);
         // 4 of 5 are not Down (Blocked still counts as up, exactly as in ServiceList.tsx).
         assert_eq!(lines[0].label, "🌐 Internet · 4/5");
@@ -108,7 +140,11 @@ mod tests {
         assert_eq!(lines[0].label, "Iran · All unreachable");
         assert_eq!(lines[0].dot, Dot::Alarm, "critical + all down");
         let lines = list_lines(&[list("a", "Global", "", false, &[Down, Down])], false);
-        assert_eq!(lines[0].dot, Dot::Warn, "non-critical + all down only warns");
+        assert_eq!(
+            lines[0].dot,
+            Dot::Warn,
+            "non-critical + all down only warns"
+        );
     }
 
     #[test]
@@ -121,7 +157,10 @@ mod tests {
     #[test]
     fn checking_and_empty_lists() {
         let lines = list_lines(
-            &[list("a", "A", "", false, &[Checking, Checking]), list("b", "B", "", false, &[])],
+            &[
+                list("a", "A", "", false, &[Checking, Checking]),
+                list("b", "B", "", false, &[]),
+            ],
             false,
         );
         assert_eq!(lines[0].dot, Dot::Checking);
@@ -135,10 +174,16 @@ mod tests {
     #[test]
     fn cut_off_turns_every_dot_offline_and_keeps_the_order() {
         let lines = list_lines(
-            &[list("1", "First", "", false, &[Up]), list("2", "Second", "", true, &[Down])],
+            &[
+                list("1", "First", "", false, &[Up]),
+                list("2", "Second", "", true, &[Down]),
+            ],
             true,
         );
-        assert_eq!(lines.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["1", "2"]);
+        assert_eq!(
+            lines.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(),
+            ["1", "2"]
+        );
         assert!(lines.iter().all(|l| l.dot == Dot::Offline));
     }
 }

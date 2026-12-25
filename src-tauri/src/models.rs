@@ -534,7 +534,11 @@ impl ServiceStatus {
 
 /// A List's `all_down`: its endpoints, across every service, are `disconnected`.
 pub fn list_all_down(services: &[ServiceStatus]) -> bool {
-    disconnected(services.iter().flat_map(|s| s.endpoints.iter().map(|e| e.state)))
+    disconnected(
+        services
+            .iter()
+            .flat_map(|s| s.endpoints.iter().map(|e| e.state)),
+    )
 }
 
 /// Per-list status + whether the whole list is down (`list_all_down`).
@@ -600,11 +604,15 @@ mod tests {
     /// it; a per-service `true` from 1.1.0 stays a forced on.
     #[test]
     fn check_block_follows_the_global_switch_unless_overridden() {
-        let svc: Service = serde_json::from_str(r#"{"id":"s","label":"X","endpoints":[]}"#).unwrap();
+        let svc: Service =
+            serde_json::from_str(r#"{"id":"s","label":"X","endpoints":[]}"#).unwrap();
         assert_eq!(svc.check_block, None);
         assert_eq!(Service::new("X", "x.com").check_block, None);
         let written = serde_json::to_string(&Service::new("X", "x.com")).unwrap();
-        assert!(!written.contains("check_block"), "following is not written: {written}");
+        assert!(
+            !written.contains("check_block"),
+            "following is not written: {written}"
+        );
 
         let mut cfg = Config::default();
         assert!(!cfg.check_blocks, "global defaults to off");
@@ -613,12 +621,26 @@ mod tests {
         assert!(cfg.checks_block(&svc), "follows the global switch");
 
         let on: Service =
-            serde_json::from_str(r#"{"id":"s","label":"X","endpoints":[],"check_block":true}"#).unwrap();
-        let off = Service { check_block: Some(false), ..on.clone() };
-        assert!(cfg.checks_block(&on) && !cfg.checks_block(&off), "an override wins when global is on");
+            serde_json::from_str(r#"{"id":"s","label":"X","endpoints":[],"check_block":true}"#)
+                .unwrap();
+        let off = Service {
+            check_block: Some(false),
+            ..on.clone()
+        };
+        assert!(
+            cfg.checks_block(&on) && !cfg.checks_block(&off),
+            "an override wins when global is on"
+        );
         cfg.check_blocks = false;
-        assert!(cfg.checks_block(&on) && !cfg.checks_block(&off), "an override wins when global is off");
-        assert!(serde_json::to_string(&on).unwrap().contains("\"check_block\":true"));
-        assert!(serde_json::to_string(&off).unwrap().contains("\"check_block\":false"));
+        assert!(
+            cfg.checks_block(&on) && !cfg.checks_block(&off),
+            "an override wins when global is off"
+        );
+        assert!(serde_json::to_string(&on)
+            .unwrap()
+            .contains("\"check_block\":true"));
+        assert!(serde_json::to_string(&off)
+            .unwrap()
+            .contains("\"check_block\":false"));
     }
 }

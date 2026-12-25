@@ -94,7 +94,8 @@ pub fn add_services(
     mutate(&app, |cfg| {
         let list = find_list(cfg, &list_id)?;
         for draft in &services {
-            let mut service = Service::with_endpoints(&draft.label, to_endpoints(&draft.endpoints)?);
+            let mut service =
+                Service::with_endpoints(&draft.label, to_endpoints(&draft.endpoints)?);
             service.check_block = draft.check_block;
             list.services.push(service);
         }
@@ -149,15 +150,26 @@ pub fn update_service(
 }
 
 #[tauri::command]
-pub fn remove_service(app: AppHandle, list_id: String, service_id: String) -> Result<Config, String> {
+pub fn remove_service(
+    app: AppHandle,
+    list_id: String,
+    service_id: String,
+) -> Result<Config, String> {
     mutate(&app, |cfg| {
-        find_list(cfg, &list_id)?.services.retain(|s| s.id != service_id);
+        find_list(cfg, &list_id)?
+            .services
+            .retain(|s| s.id != service_id);
         Ok(())
     })
 }
 
 #[tauri::command]
-pub fn add_list(app: AppHandle, name: String, icon: String, critical: bool) -> Result<Config, String> {
+pub fn add_list(
+    app: AppHandle,
+    name: String,
+    icon: String,
+    critical: bool,
+) -> Result<Config, String> {
     mutate(&app, |cfg| {
         let mut list = ServiceList::new(&name, &icon, Vec::new());
         list.critical = critical;
@@ -235,7 +247,8 @@ pub struct SettingsPatch {
 #[tauri::command]
 pub fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Config, String> {
     let hide_dock = patch.hide_dock;
-    let tray_look = patch.status_icon.is_some() || patch.tray_filled.is_some() || patch.tray_shape.is_some();
+    let tray_look =
+        patch.status_icon.is_some() || patch.tray_filled.is_some() || patch.tray_shape.is_some();
     let cfg = mutate(&app, |cfg| {
         apply_settings(cfg, patch);
         Ok(())
@@ -267,8 +280,11 @@ fn apply_settings(cfg: &mut Config, p: SettingsPatch) {
             .filter(|s| !s.is_empty())
             .collect();
         // All fields cleared = back to the defaults, which their placeholders show.
-        cfg.ip_providers =
-            if providers.is_empty() { crate::models::default_ip_providers() } else { providers };
+        cfg.ip_providers = if providers.is_empty() {
+            crate::models::default_ip_providers()
+        } else {
+            providers
+        };
     }
     let flags = [
         (p.down_notify, &mut cfg.down_notify),
@@ -342,10 +358,17 @@ fn changelog_entries(changelog: &str) -> Vec<ChangelogPayload> {
         }
         // Body = lines between this heading and the next `## [` heading (exclusive).
         let end = starts.get(idx + 1).copied().unwrap_or(lines.len());
-        let body_raw = lines[start + 1..end].join("\n").trim_matches('\n').to_string();
+        let body_raw = lines[start + 1..end]
+            .join("\n")
+            .trim_matches('\n')
+            .to_string();
         let body = modal_notes(&body_raw);
         if !body.trim().is_empty() {
-            entries.push(ChangelogPayload { version, body, is_previous: false });
+            entries.push(ChangelogPayload {
+                version,
+                body,
+                is_previous: false,
+            });
         }
     }
     entries
@@ -378,7 +401,13 @@ fn entries_since(all: Vec<ChangelogPayload>, last: &str) -> Vec<ChangelogPayload
 #[tauri::command]
 pub fn take_new_changelog(app: AppHandle) -> Vec<ChangelogPayload> {
     let running = app.package_info().version.to_string();
-    let last_seen = app.state::<AppState>().config.lock().unwrap().last_changelog_version.clone();
+    let last_seen = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .unwrap()
+        .last_changelog_version
+        .clone();
     if last_seen.as_deref() == Some(running.as_str()) {
         return Vec::new(); // already shown for this version
     }
@@ -411,8 +440,15 @@ pub fn get_changelog(_app: AppHandle) -> Vec<ChangelogPayload> {
 
 /// Subsection headings that are dev-log only — added to CHANGELOG.md for the GitHub release
 /// page but hidden from the in-app modal. Add a heading here to keep its section out of the modal.
-const DEV_ONLY_HEADINGS: &[&str] =
-    &["internal", "dev", "development", "chore", "ci", "build", "more info"];
+const DEV_ONLY_HEADINGS: &[&str] = &[
+    "internal",
+    "dev",
+    "development",
+    "chore",
+    "ci",
+    "build",
+    "more info",
+];
 
 /// Strip notes that are only meant for the GitHub release page — any dev-only subsection
 /// ([`DEV_ONLY_HEADINGS`]) — so the in-app modal shows only user-facing changes. The GitHub
@@ -449,7 +485,11 @@ mod changelog_tests {
         lines.by_ref().find(|l| l.trim_end() == header)?;
         let body: Vec<&str> = lines.take_while(|l| !l.starts_with("## [")).collect();
         let body = body.join("\n").trim_matches('\n').to_string();
-        if body.trim().is_empty() { None } else { Some(body) }
+        if body.trim().is_empty() {
+            None
+        } else {
+            Some(body)
+        }
     }
 
     const SAMPLE: &str = "# Changelog\n\n## [0.4.5]\n\n## What's new\n- a\n- b\n\n## Fix\n- c\n\n## [0.4.0]\n- old\n";
@@ -459,9 +499,18 @@ mod changelog_tests {
     #[test]
     fn extracts_section_until_next_version_heading() {
         let got = changelog_section(SAMPLE, "0.4.5").unwrap();
-        assert!(got.starts_with("## What's new"), "trims leading blank: {got:?}");
-        assert!(got.contains("## Fix") && got.contains("- c"), "keeps sub-headings");
-        assert!(!got.contains("0.4.0") && !got.contains("old"), "stops at next version");
+        assert!(
+            got.starts_with("## What's new"),
+            "trims leading blank: {got:?}"
+        );
+        assert!(
+            got.contains("## Fix") && got.contains("- c"),
+            "keeps sub-headings"
+        );
+        assert!(
+            !got.contains("0.4.0") && !got.contains("old"),
+            "stops at next version"
+        );
     }
 
     #[test]
@@ -473,9 +522,13 @@ mod changelog_tests {
 
     #[test]
     fn modal_notes_drops_dev_sections_and_footer() {
-        let section = "## What's new\n- a\n\n## Internal\n- test harness\n\n## More info\n- [ADR](url)";
+        let section =
+            "## What's new\n- a\n\n## Internal\n- test harness\n\n## More info\n- [ADR](url)";
         let got = modal_notes(section);
-        assert_eq!(got, "## What's new\n- a", "drops Internal + More info: {got:?}");
+        assert_eq!(
+            got, "## What's new\n- a",
+            "drops Internal + More info: {got:?}"
+        );
     }
 
     #[test]
@@ -523,7 +576,11 @@ mod changelog_tests {
     fn entries_strip_dev_only_subsections() {
         let entries = changelog_entries(MULTI);
         let v045 = entries.iter().find(|e| e.version == "0.4.5").unwrap();
-        assert!(!v045.body.contains("dev stuff"), "Internal section stripped: {:?}", v045.body);
+        assert!(
+            !v045.body.contains("dev stuff"),
+            "Internal section stripped: {:?}",
+            v045.body
+        );
         assert!(v045.body.contains("- a"), "user content kept");
     }
 
@@ -545,7 +602,10 @@ mod changelog_tests {
         let all = changelog_entries(MULTI);
         let since = entries_since(all, "9.9.9");
         assert_eq!(since.len(), 3, "no entries dropped when version absent");
-        assert!(since.iter().all(|e| !e.is_previous), "no anchor when absent");
+        assert!(
+            since.iter().all(|e| !e.is_previous),
+            "no anchor when absent"
+        );
     }
 }
 
@@ -580,7 +640,10 @@ pub async fn restart_app(app: AppHandle) -> Result<(), String> {
     match app_bundle() {
         Some(bundle) => {
             let opened = tauri::async_runtime::spawn_blocking(move || {
-                std::process::Command::new("/usr/bin/open").arg("-n").arg(bundle).output()
+                std::process::Command::new("/usr/bin/open")
+                    .arg("-n")
+                    .arg(bundle)
+                    .output()
             })
             .await
             .map_err(|e| format!("Couldn't restart Qanary: {e}"))?
@@ -610,7 +673,12 @@ fn app_bundle() -> Option<std::path::PathBuf> {
 #[tauri::command]
 pub fn reorder_lists(app: AppHandle, ordered_ids: Vec<String>) -> Result<Config, String> {
     let cfg = commit(&app, |cfg| {
-        cfg.lists.sort_by_key(|x| ordered_ids.iter().position(|id| id == &x.id).unwrap_or(usize::MAX));
+        cfg.lists.sort_by_key(|x| {
+            ordered_ids
+                .iter()
+                .position(|id| id == &x.id)
+                .unwrap_or(usize::MAX)
+        });
         Ok(())
     })?;
     crate::emit_layout(&app, &cfg);
@@ -626,9 +694,12 @@ pub fn reorder_services(
     ordered_ids: Vec<String>,
 ) -> Result<Config, String> {
     let cfg = commit(&app, |cfg| {
-        find_list(cfg, &list_id)?
-            .services
-            .sort_by_key(|x| ordered_ids.iter().position(|id| id == &x.id).unwrap_or(usize::MAX));
+        find_list(cfg, &list_id)?.services.sort_by_key(|x| {
+            ordered_ids
+                .iter()
+                .position(|id| id == &x.id)
+                .unwrap_or(usize::MAX)
+        });
         Ok(())
     })?;
     crate::emit_layout(&app, &cfg);
@@ -638,7 +709,11 @@ pub fn reorder_services(
 /// Persist the collapsed/expanded state of a list without triggering a network re-probe.
 /// Collapse is a pure UI concern — firing a full probe on every chevron click would be wasteful.
 #[tauri::command]
-pub fn set_list_collapsed(app: AppHandle, list_id: String, collapsed: bool) -> Result<Config, String> {
+pub fn set_list_collapsed(
+    app: AppHandle,
+    list_id: String,
+    collapsed: bool,
+) -> Result<Config, String> {
     let cfg = commit(&app, |cfg| {
         find_list(cfg, &list_id)?.collapsed = collapsed;
         Ok(())
@@ -652,8 +727,7 @@ pub fn set_list_collapsed(app: AppHandle, list_id: String, collapsed: bool) -> R
 #[tauri::command]
 pub fn export_config(state: State<AppState>, path: String) -> Result<(), String> {
     let cfg = state.config.lock().unwrap().clone();
-    crate::store::save(std::path::Path::new(&path), &cfg)
-        .map_err(|e| format!("Export failed: {e}"))
+    crate::store::save(std::path::Path::new(&path), &cfg).map_err(|e| format!("Export failed: {e}"))
 }
 
 /// Load a config from a user-picked file path, migrate it if needed, and replace the live config.
@@ -662,10 +736,9 @@ pub fn export_config(state: State<AppState>, path: String) -> Result<(), String>
 /// files that fail `store::validate`. Nothing live changes unless the whole import succeeds.
 #[tauri::command]
 pub fn import_config(app: AppHandle, path: String) -> Result<Config, String> {
-    let json = std::fs::read_to_string(&path)
-        .map_err(|e| format!("Cannot read file: {e}"))?;
-    let mut imported: Config = serde_json::from_str(&json)
-        .map_err(|e| format!("Invalid config file: {e}"))?;
+    let json = std::fs::read_to_string(&path).map_err(|e| format!("Cannot read file: {e}"))?;
+    let mut imported: Config =
+        serde_json::from_str(&json).map_err(|e| format!("Invalid config file: {e}"))?;
 
     if imported.schema_version > crate::models::CURRENT_SCHEMA {
         return Err(format!(
@@ -709,7 +782,11 @@ where
     commit_to(&state.config, &state.config_path, f)
 }
 
-fn commit_to<F>(config: &std::sync::Mutex<Config>, path: &std::path::Path, f: F) -> Result<Config, String>
+fn commit_to<F>(
+    config: &std::sync::Mutex<Config>,
+    path: &std::path::Path,
+    f: F,
+) -> Result<Config, String>
 where
     F: FnOnce(&mut Config) -> Result<(), String>,
 {
@@ -761,14 +838,29 @@ mod settings_tests {
     fn patch_sets_the_status_icon_and_tray_fill() {
         use crate::models::StatusIcon;
         let mut cfg = Config::default();
-        assert_eq!((cfg.status_icon, cfg.tray_filled), (StatusIcon::Pulse, true), "default look");
+        assert_eq!(
+            (cfg.status_icon, cfg.tray_filled),
+            (StatusIcon::Pulse, true),
+            "default look"
+        );
         apply_settings(
             &mut cfg,
-            SettingsPatch { status_icon: Some(StatusIcon::Rings), tray_filled: Some(false), ..Default::default() },
+            SettingsPatch {
+                status_icon: Some(StatusIcon::Rings),
+                tray_filled: Some(false),
+                ..Default::default()
+            },
         );
-        assert_eq!((cfg.status_icon, cfg.tray_filled), (StatusIcon::Rings, false));
+        assert_eq!(
+            (cfg.status_icon, cfg.tray_filled),
+            (StatusIcon::Rings, false)
+        );
         apply_settings(&mut cfg, SettingsPatch::default());
-        assert_eq!((cfg.status_icon, cfg.tray_filled), (StatusIcon::Rings, false), "omitted = unchanged");
+        assert_eq!(
+            (cfg.status_icon, cfg.tray_filled),
+            (StatusIcon::Rings, false),
+            "omitted = unchanged"
+        );
     }
 
     /// The menu-bar picture follows the app's status icon unless it is fixed to its own.
@@ -778,12 +870,44 @@ mod settings_tests {
         let mut cfg = Config::default();
         assert_eq!(cfg.tray_shape, TrayShape::Same, "default follows the app");
         assert_eq!(cfg.tray_look(), (StatusIcon::Pulse, true));
-        apply_settings(&mut cfg, SettingsPatch { status_icon: Some(StatusIcon::Rings), ..Default::default() });
-        assert_eq!(cfg.tray_look(), (StatusIcon::Rings, true), "same: the menu bar changes with the app");
-        apply_settings(&mut cfg, SettingsPatch { tray_shape: Some(TrayShape::Pulse), ..Default::default() });
-        assert_eq!(cfg.tray_look(), (StatusIcon::Pulse, true), "fixed: the app's icon no longer matters");
-        apply_settings(&mut cfg, SettingsPatch { status_icon: Some(StatusIcon::Pulse), tray_shape: Some(TrayShape::Rings), tray_filled: Some(false), ..Default::default() });
-        assert_eq!((cfg.status_icon, cfg.tray_look()), (StatusIcon::Pulse, (StatusIcon::Rings, false)), "orb and menu bar differ");
+        apply_settings(
+            &mut cfg,
+            SettingsPatch {
+                status_icon: Some(StatusIcon::Rings),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            cfg.tray_look(),
+            (StatusIcon::Rings, true),
+            "same: the menu bar changes with the app"
+        );
+        apply_settings(
+            &mut cfg,
+            SettingsPatch {
+                tray_shape: Some(TrayShape::Pulse),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            cfg.tray_look(),
+            (StatusIcon::Pulse, true),
+            "fixed: the app's icon no longer matters"
+        );
+        apply_settings(
+            &mut cfg,
+            SettingsPatch {
+                status_icon: Some(StatusIcon::Pulse),
+                tray_shape: Some(TrayShape::Rings),
+                tray_filled: Some(false),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            (cfg.status_icon, cfg.tray_look()),
+            (StatusIcon::Pulse, (StatusIcon::Rings, false)),
+            "orb and menu bar differ"
+        );
         apply_settings(&mut cfg, SettingsPatch::default());
         assert_eq!(cfg.tray_shape, TrayShape::Rings, "omitted = unchanged");
     }
@@ -792,8 +916,13 @@ mod settings_tests {
     #[test]
     fn tray_shape_wire_format_and_old_configs() {
         use crate::models::TrayShape;
-        for (wire, shape) in [("same", TrayShape::Same), ("rings", TrayShape::Rings), ("pulse", TrayShape::Pulse)] {
-            let p: SettingsPatch = serde_json::from_str(&format!(r#"{{"tray_shape":"{wire}"}}"#)).unwrap();
+        for (wire, shape) in [
+            ("same", TrayShape::Same),
+            ("rings", TrayShape::Rings),
+            ("pulse", TrayShape::Pulse),
+        ] {
+            let p: SettingsPatch =
+                serde_json::from_str(&format!(r#"{{"tray_shape":"{wire}"}}"#)).unwrap();
             assert_eq!(p.tray_shape, Some(shape));
             assert_eq!(serde_json::to_value(shape).unwrap(), wire);
         }
@@ -810,18 +939,25 @@ mod settings_tests {
     fn status_icon_wire_format_and_old_configs() {
         use crate::models::StatusIcon;
         for (wire, icon) in [("rings", StatusIcon::Rings), ("pulse", StatusIcon::Pulse)] {
-            let p: SettingsPatch = serde_json::from_str(&format!(r#"{{"status_icon":"{wire}"}}"#)).unwrap();
+            let p: SettingsPatch =
+                serde_json::from_str(&format!(r#"{{"status_icon":"{wire}"}}"#)).unwrap();
             assert_eq!(p.status_icon, Some(icon));
             assert_eq!(serde_json::to_value(icon).unwrap(), wire);
         }
         assert!(serde_json::from_str::<SettingsPatch>(r#"{"status_icon":"nope"}"#).is_err());
 
         let mut json = serde_json::to_value(Config::default()).unwrap();
-        assert_eq!((json["status_icon"].as_str(), json["tray_filled"].as_bool()), (Some("pulse"), Some(true)));
+        assert_eq!(
+            (json["status_icon"].as_str(), json["tray_filled"].as_bool()),
+            (Some("pulse"), Some(true))
+        );
         json.as_object_mut().unwrap().remove("status_icon");
         json.as_object_mut().unwrap().remove("tray_filled");
         let old: Config = serde_json::from_value(json).unwrap();
-        assert_eq!((old.status_icon, old.tray_filled), (StatusIcon::Pulse, true));
+        assert_eq!(
+            (old.status_icon, old.tray_filled),
+            (StatusIcon::Pulse, true)
+        );
     }
 }
 

@@ -33,14 +33,19 @@ pub fn load(path: &Path) -> (Config, Option<String>) {
         // Saving it back would silently strip whatever the newer schema added.
         return quarantine(
             path,
-            &format!("was written by a newer version of Qanary (schema {})", cfg.schema_version),
+            &format!(
+                "was written by a newer version of Qanary (schema {})",
+                cfg.schema_version
+            ),
         );
     }
     migrate(&mut cfg);
     normalize_alerts(&mut cfg);
     if repair_legacy_hosts(&mut cfg) + repair_duplicate_ids(&mut cfg) > 0 {
         if let Err(e) = save(path, &cfg) {
-            eprintln!("qanary: repaired config but couldn't save it ({e}); will retry on next change");
+            eprintln!(
+                "qanary: repaired config but couldn't save it ({e}); will retry on next change"
+            );
         }
     }
     (cfg, None)
@@ -119,7 +124,10 @@ fn repair_duplicate_ids(cfg: &mut Config) -> usize {
 
 /// Move an unusable config aside so no later `save` can overwrite it, and fall back to defaults.
 fn quarantine(path: &Path, reason: &str) -> (Config, Option<String>) {
-    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
     let backup = path.with_extension(format!("json.bad-{ms}"));
     let msg = match fs::rename(path, &backup) {
         Ok(()) => format!(
@@ -169,8 +177,12 @@ pub fn migrate(cfg: &mut Config) {
             1 => {
                 // Step 1→2: the default IP providers now start with the foreign ones. Only an
                 // untouched default list moves; one the user edited keeps its order.
-                const OLD_DEFAULT: [&str; 4] =
-                    ["ip.shecan.ir", "ifconfig.me/ip", "api.ipify.org", "ipify.ir"];
+                const OLD_DEFAULT: [&str; 4] = [
+                    "ip.shecan.ir",
+                    "ifconfig.me/ip",
+                    "api.ipify.org",
+                    "ipify.ir",
+                ];
                 if cfg.ip_providers == OLD_DEFAULT {
                     cfg.ip_providers = models::default_ip_providers();
                 }
@@ -202,7 +214,10 @@ pub fn validate_endpoint(host: &str, port: u16) -> Result<(), String> {
     let name = host.strip_prefix("*.").unwrap_or(host);
     let ok = !name.is_empty()
         && name.split('.').all(|label| {
-            !label.is_empty() && label.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+            !label.is_empty()
+                && label
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
         });
     if !ok {
         return Err(format!("\"{host}\" isn't a valid host name."));
@@ -230,7 +245,10 @@ pub fn validate(cfg: &Config) -> Result<(), String> {
         for svc in &list.services {
             unique(&svc.id)?;
             if svc.endpoints.is_empty() {
-                return Err(format!("\"{}\" in {} has no endpoints.", svc.label, list.name));
+                return Err(format!(
+                    "\"{}\" in {} has no endpoints.",
+                    svc.label, list.name
+                ));
             }
             for ep in &svc.endpoints {
                 unique(&ep.id)?;
@@ -273,9 +291,18 @@ mod tests {
         assert!(warning.is_none());
 
         assert_eq!(loaded.lists.len(), original.lists.len());
-        assert_eq!(loaded.critical_interval_secs, original.critical_interval_secs);
-        assert_eq!(loaded.noncritical_interval_secs, original.noncritical_interval_secs);
-        assert_eq!(loaded.lists[0].services.len(), original.lists[0].services.len());
+        assert_eq!(
+            loaded.critical_interval_secs,
+            original.critical_interval_secs
+        );
+        assert_eq!(
+            loaded.noncritical_interval_secs,
+            original.noncritical_interval_secs
+        );
+        assert_eq!(
+            loaded.lists[0].services.len(),
+            original.lists[0].services.len()
+        );
         // Every service must survive round-trip with at least one endpoint.
         for svc in &loaded.lists[0].services {
             assert!(!svc.endpoints.is_empty());
@@ -320,11 +347,18 @@ mod tests {
         let (cfg, _) = load(&path);
         let svc = &cfg.lists[0].services[0];
         assert_eq!(svc.label, "Example");
-        assert_eq!(svc.endpoints.len(), 1, "legacy host should be folded into one endpoint");
+        assert_eq!(
+            svc.endpoints.len(),
+            1,
+            "legacy host should be folded into one endpoint"
+        );
         assert_eq!(svc.endpoints[0].host, "example.com");
         assert_eq!(svc.endpoints[0].port, 443);
         // After migration, schema_version must be stamped to the current version.
-        assert_eq!(cfg.schema_version, CURRENT_SCHEMA, "migrated config should reach CURRENT_SCHEMA");
+        assert_eq!(
+            cfg.schema_version, CURRENT_SCHEMA,
+            "migrated config should reach CURRENT_SCHEMA"
+        );
 
         fs::remove_dir_all(&dir).ok();
     }
@@ -351,7 +385,10 @@ mod tests {
     #[test]
     fn migrate_stops_on_unknown_version() {
         // Simulate a newer-app config.
-        let mut cfg = Config { schema_version: CURRENT_SCHEMA + 5, ..Config::default() };
+        let mut cfg = Config {
+            schema_version: CURRENT_SCHEMA + 5,
+            ..Config::default()
+        };
         migrate(&mut cfg);
         // Must still be above CURRENT_SCHEMA — the _ arm breaks without touching it.
         assert!(cfg.schema_version > CURRENT_SCHEMA);
@@ -393,7 +430,11 @@ mod tests {
     /// An out-of-range volume is clamped, and the sound flags are never touched.
     #[test]
     fn normalize_alerts_clamps_without_touching_flags() {
-        let mut cfg = Config { notify_volume: 137, down_sound: true, ..Config::default() };
+        let mut cfg = Config {
+            notify_volume: 137,
+            down_sound: true,
+            ..Config::default()
+        };
 
         normalize_alerts(&mut cfg);
 
@@ -424,7 +465,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("qanary-volume-{}", uuid::Uuid::new_v4()));
         let path = dir.join("config.json");
 
-        let original = Config { notify_volume: 137, ..Config::default() };
+        let original = Config {
+            notify_volume: 137,
+            ..Config::default()
+        };
         save(&path, &original).expect("save");
 
         assert_eq!(load(&path).0.notify_volume, 100);
@@ -466,7 +510,11 @@ mod tests {
         fs::write(&path, original).unwrap();
 
         let (cfg, warning) = load(&path);
-        assert_eq!(cfg.lists.len(), Config::default().lists.len(), "falls back to defaults");
+        assert_eq!(
+            cfg.lists.len(),
+            Config::default().lists.len(),
+            "falls back to defaults"
+        );
         assert!(warning.is_some(), "user is told");
         save(&path, &cfg).unwrap(); // what startup does next
 
@@ -481,7 +529,10 @@ mod tests {
     fn future_schema_is_quarantined() {
         let dir = temp_dir("future");
         let path = dir.join("config.json");
-        let newer = Config { schema_version: CURRENT_SCHEMA + 1, ..Config::default() };
+        let newer = Config {
+            schema_version: CURRENT_SCHEMA + 1,
+            ..Config::default()
+        };
         save(&path, &newer).unwrap();
 
         let (cfg, warning) = load(&path);
@@ -499,7 +550,10 @@ mod tests {
         let path = dir.join("config.json");
         save(&path, &Config::default()).unwrap();
         save(&path, &Config::default()).unwrap();
-        let names: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
         assert_eq!(names, vec![std::ffi::OsString::from("config.json")]);
         fs::remove_dir_all(&dir).ok();
     }
@@ -511,7 +565,13 @@ mod tests {
 
     #[test]
     fn validate_endpoint_accepts_hosts_ips_and_wildcards() {
-        for host in ["google.com", "1.1.1.1", "*.api5.cursor.sh", "localhost", "my_host.lan"] {
+        for host in [
+            "google.com",
+            "1.1.1.1",
+            "*.api5.cursor.sh",
+            "localhost",
+            "my_host.lan",
+        ] {
             validate_endpoint(host, 443).unwrap_or_else(|e| panic!("{host}: {e}"));
         }
     }
@@ -520,10 +580,21 @@ mod tests {
     fn validate_endpoint_rejects_non_hosts() {
         // "google.com: google.com" is what the A01 edit bug stored.
         for host in [
-            "", "google.com: google.com", "x.com/status", "https://x.com", "x.com:443",
-            "[::1]", "::1", "a..b", "*.", "a b",
+            "",
+            "google.com: google.com",
+            "x.com/status",
+            "https://x.com",
+            "x.com:443",
+            "[::1]",
+            "::1",
+            "a..b",
+            "*.",
+            "a b",
         ] {
-            assert!(validate_endpoint(host, 443).is_err(), "{host:?} should be rejected");
+            assert!(
+                validate_endpoint(host, 443).is_err(),
+                "{host:?} should be rejected"
+            );
         }
         assert!(validate_endpoint("x.com", 0).is_err(), "port 0");
     }
@@ -553,7 +624,10 @@ mod tests {
     /// The common A01 case: bare host `google.com`, edited once or twice.
     #[test]
     fn repair_restores_bare_host_and_label() {
-        for damaged in ["google.com: google.com", "google.com: google.com: google.com"] {
+        for damaged in [
+            "google.com: google.com",
+            "google.com: google.com: google.com",
+        ] {
             let mut cfg = one_service(damaged, &[(damaged, 443)]);
             assert_eq!(repair_legacy_hosts(&mut cfg), 1);
             let svc = &cfg.lists[0].services[0];
@@ -570,8 +644,14 @@ mod tests {
         let mut cfg = one_service(damaged, &[(damaged, 443), ("b.com", 443)]);
         assert_eq!(repair_legacy_hosts(&mut cfg), 1);
         let svc = &cfg.lists[0].services[0];
-        assert_eq!((svc.endpoints[0].host.as_str(), svc.endpoints[0].port), ("api.x.com", 8443));
-        assert_eq!(svc.endpoints[1].host, "b.com", "healthy endpoints untouched");
+        assert_eq!(
+            (svc.endpoints[0].host.as_str(), svc.endpoints[0].port),
+            ("api.x.com", 8443)
+        );
+        assert_eq!(
+            svc.endpoints[1].host, "b.com",
+            "healthy endpoints untouched"
+        );
         assert_eq!(svc.label, "api.x.com");
     }
 
@@ -579,7 +659,11 @@ mod tests {
     /// strict import then refused the app's own export.
     #[test]
     fn repair_drops_a_pasted_url_path() {
-        for (damaged, port) in [("x.com/inbox", 443), ("x.com/a?b#c", 443), ("x.com/inbox", 8080)] {
+        for (damaged, port) in [
+            ("x.com/inbox", 443),
+            ("x.com/a?b#c", 443),
+            ("x.com/inbox", 8080),
+        ] {
             let mut cfg = one_service("X", &[(damaged, port), ("b.com", 443)]);
             assert_eq!(repair_legacy_hosts(&mut cfg), 1);
             let ep = &cfg.lists[0].services[0].endpoints[0];
@@ -616,7 +700,10 @@ mod tests {
         let (cfg, warning) = load(&path);
         assert!(warning.is_none());
         validate(&cfg).unwrap();
-        assert_eq!(cfg.lists[0].services[0].id, first, "the first copy keeps its id");
+        assert_eq!(
+            cfg.lists[0].services[0].id, first,
+            "the first copy keeps its id"
+        );
         validate(&load(&path).0).unwrap();
         fs::remove_dir_all(&dir).ok();
     }
@@ -632,7 +719,10 @@ mod tests {
         let (cfg, warning) = load(&path);
         assert!(warning.is_none());
         assert_eq!(cfg.lists[0].services[0].endpoints[0].host, "x.com");
-        assert!(!fs::read_to_string(&path).unwrap().contains(damaged), "saved back");
+        assert!(
+            !fs::read_to_string(&path).unwrap().contains(damaged),
+            "saved back"
+        );
         fs::remove_dir_all(&dir).ok();
     }
 }

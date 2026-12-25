@@ -21,7 +21,6 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
 tauri-plugin-notification = "2"
 # Launch-on-login support (macOS LaunchAgent).
 tauri-plugin-autostart = "2"
@@ -45,7 +44,8 @@ if-watch = { version = "3", features = ["tokio"] }
 futures-util = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# SCDynamicStore: event-driven macOS interface + route watcher, <1s latency (ADR-0018).
-system-configuration = "0.6"
-# CFRunLoop, CFString, CFArray — used with system_configuration in netwatch.rs.
+# SCDynamicStore: event-driven macOS interface + route watcher, <1s latency (ADR-0018), and the
+# system proxy's exceptions.
+system-configuration = "0.7"
+# CFRunLoop, CFString, CFArray: used with system_configuration in netwatch.rs and clients.rs.
 core-foundation = "0.9"
