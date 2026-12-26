@@ -103,3 +103,5 @@ To see the interface without the Rust part, run `pnpm dev` and open `http://loca
 On a Mac, your lists and settings are in `~/Library/Application Support/com.qanary.app/config.json`. On Linux it's `~/.config/com.qanary.app/`, and on Windows `%APPDATA%\com.qanary.app\`.
 
 The [changelog](CHANGELOG.md) has what's new, and the reasons behind the bigger decisions are in [docs/adr](docs/adr).
+
+MIT licensed. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
